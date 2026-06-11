@@ -1,19 +1,26 @@
+import React, { useRef } from 'react';
 import { ModelInputPiP } from './ModelInputPiP';
+import { useWorld } from '../../world/hooks/useWorld';
+import { Spinner } from '@phosphor-icons/react';
+import { STRINGS } from '../../constants/strings';
 
 /**
- * Placeholder for the Three.js 3D world viewport.
+ * The Three.js 3D world viewport.
  */
 export const WorldViewport: React.FC = () => {
-  return (
-    <div className="w-full h-full bg-bg-primary relative flex items-center justify-center">
-      <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-5">
-         <span className="text-4xl font-mono tracking-widest">WORLD_VIEWPORT_BUFFER</span>
-      </div>
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { isReady } = useWorld(containerRef);
 
-      {/* Grid helper placeholder */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-[0.02]"
-           style={{ backgroundImage: 'radial-gradient(var(--text-secondary) 1px, transparent 0)', backgroundSize: '40px 40px' }}
-      />
+  return (
+    <div ref={containerRef} className="w-full h-full bg-bg-primary relative flex items-center justify-center overflow-hidden">
+      {!isReady && (
+        <div className="flex flex-col items-center gap-4 z-10">
+          <Spinner className="w-8 h-8 text-accent-blue animate-spin" />
+          <span className="text-xs font-mono text-text-secondary tracking-widest">
+            {STRINGS.WORLD.LOADING}
+          </span>
+        </div>
+      )}
 
       <ModelInputPiP />
     </div>

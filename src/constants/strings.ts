@@ -22,6 +22,8 @@ export const STRINGS = {
     LIGHT: 'Light',
     DAY: 'DAY',
     NIGHT: 'NIGHT',
+    FALLING: 'FALLING',
+    GROUNDED: 'GROUNDED',
   },
   GOD_MODE: {
     TITLE: 'GOD MODE',
@@ -44,6 +46,13 @@ export const STRINGS = {
     SPAWN_BUTTON: 'Spawn',
     EXPORT_BUTTON: 'Export',
     RESET_POSE: 'Reset Pose',
+    FULL_RESET: 'Full Reset',
+    SET_SPAWN: 'Set Spawn Here',
+    SAVE_WORLD: 'Save World',
+    LOAD_WORLD: 'Load World',
+    BODY_MODE_RIGID: 'Rigid',
+    BODY_MODE_RAGDOLL: 'Ragdoll',
+    BODY_TYPE: 'Body Type',
     OBJECT_SPAWNED_ORIGIN: (name: string) => `${name} spawned at origin`,
   },
   AGENT: {
@@ -79,5 +88,16 @@ export const STRINGS = {
     GOAL_SET: 'New directive established',
     OBJECT_SPAWNED: 'Object added to scene',
     THOUGHT_INJECTED: 'Thought successfully injected into neural stream',
+    RAPIER_LOAD_FAIL: 'Failed to initialize physics engine',
+    RAPIER_RETRY: 'Retry Physics Init',
+    WEBGL_NOT_SUPPORTED: 'WebGL is not supported on this browser',
+    MOTOR_PROGRAM_INVALID: 'Invalid motor program JSON detected',
+    NAN_VELOCITY_DETECTED: 'Physics instability detected. Auto-resetting...',
+    COLLIDER_CREATION_FAIL: 'Failed to create object collider',
+    WORLD_SAVED: 'World state saved to local storage',
+    WORLD_LOADED: 'World state restored from session',
+  },
+  WORLD: {
+    LOADING: 'INITIALIZING SIMULATION...',
   }
 };

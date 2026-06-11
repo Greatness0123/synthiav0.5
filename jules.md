@@ -1,31 +1,29 @@
-# Jules Progress Report — Phase 1
+# Jules Progress Report — Phase 2
 
-## What was built in Phase 1
-- Full UI scaffold based on the layout specification.
-- Design system implementation including typography, colors, and component rules.
-- Complete Zustand state management architecture.
-- Reusable UI component library (Panels, Buttons, Sliders, Toggles, etc.).
-- Integrated Toast system with custom variants.
-- Placeholder World Viewport with PiP overlay.
-- Functional God Mode drawer with all control sections stubbed.
-- Object Spawner and Export Modal overlays with escape-to-close logic.
+## What was built in Phase 2
+- **World Engine**: Three.js scene management with main and head cameras.
+- **Physics Engine**: Rapier3D integration with WASM loading and real-time gravity/friction control.
+- **Ragdoll System**: ~80 joint humanoid skeleton with category-based bone thickness.
+- **PD Controller**: Per-joint torque-based positioning (Kp: 150, Kd: 12).
+- **Balance Monitor**: Real-time CoM calculation, support polygon (XZ convex hull), and fall detection.
+- **Audio Engine**: Tone.js sampler with 88-key piano samples and collision noise synthesis.
+- **Object Manager**: CRUD for world objects, including a detailed interactive 88-key piano.
+- **Motor Program Executor**: Phase-based sequential execution with break signal evaluation.
+- **Session Persistence**: Debounced serialization of world state to local storage.
+- **UI Integration**: `WorldViewport` now initializes the engine; God Mode controls wired to physics.
 
-## File Structure
-- `src/components/`: Modular UI components divided by domain.
-- `src/store/`: Zustand stores for World, Agent, Connection, and UI state.
-- `src/types/`: Strict TypeScript definitions for all simulation data.
-- `src/constants/`: Configuration files for Body Types, Objects, and Progressions.
-- `src/styles/`: Global CSS and design system tokens.
-- `src/utils/`: Utility functions including a environment-aware Logger.
+## Key Files
+- `src/world/engine/`: Core simulation logic (World, Physics, Ragdoll, PD, etc.).
+- `src/world/hooks/`: React hooks for world and ragdoll state.
+- `src/world/programs/`: Primitive motor programs (JSON).
+- `PHASE2_DOCS.md`: Detailed technical documentation for the new systems.
 
-## Design System Tokens
-- **Fonts:** Geist Sans (UI), Geist Mono (Data), Fraunces (Narrative).
-- **Radius:** 12px Panels, 8px Buttons.
-- **Colors:** Deep dark palette (#0a0a0a base) with functional accent colors.
+## Design Updates
+- Joints: White spheres (0.03m).
+- Bones: White capsules (0.015m for spine/limbs, 0.005m for extremities).
+- Piano: 88 individual white/black keys with sensor colliders and Tone.js mapping.
 
-## What Phase 2 expects to find
-- A working React application with zero TypeScript errors.
-- Zustand stores ready to be populated with real simulation data.
-- Reusable UI components that can be used to display complex agent state.
-- A clean CSS foundation using CSS variables for all styling.
-- Established patterns for notifications (toasts) and user interactions.
+## Next Steps (Phase 3)
+- Integration with AI inference engine.
+- Real-time sensor data streaming.
+- Learned motor program generation and refinement.

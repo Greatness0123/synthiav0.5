@@ -1,0 +1,78 @@
+/**
+ * Manages Three.js cameras, modes, and head camera rendering.
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { logger as Logger } from '../../utils/logger';
+
+export type CameraMode = 'third_person' | 'first_person' | 'model_input';
+
+export class CameraManager {
+  private mainCamera: THREE.PerspectiveCamera;
+  private headCamera: THREE.PerspectiveCamera;
+  private renderTarget: THREE.WebGLRenderTarget;
+  private mode: CameraMode = 'third_person';
+  private controls: OrbitControls;
+  private renderer: THREE.WebGLRenderer;
+
+  constructor(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement) {
+    this.renderer = renderer;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+
+    this.mainCamera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+    this.mainCamera.position.set(2, 2, 2);
+
+    this.headCamera = new THREE.PerspectiveCamera(90, 480 / 270, 0.01, 100);
+
+    this.renderTarget = new THREE.WebGLRenderTarget(480, 270);
+
+    this.controls = new OrbitControls(this.mainCamera, canvas);
+    this.controls.enableDamping = true;
+  }
+
+  public update(headMatrix?: THREE.Matrix4, targetPos?: THREE.Vector3): void {
+    if (headMatrix) {
+      // Update head camera
+      const headPos = new THREE.Vector3();
+      const headQuat = new THREE.Quaternion();
+      const headScale = new THREE.Vector3();
+      headMatrix.decompose(headPos, headQuat, headScale);
+
+      this.headCamera.position.copy(headPos);
+      this.headCamera.quaternion.copy(headQuat);
+
+      if (this.mode === 'first_person') {
+        this.mainCamera.position.copy(headPos);
+        this.mainCamera.quaternion.copy(headQuat);
+      }
+    }
+
+    if (this.mode === 'third_person' && targetPos) {
+      this.controls.target.lerp(targetPos, 0.1);
+      this.controls.update();
+    }
+  }
+
+  public renderHeadCamera(scene: THREE.Scene): void {
+    const currentRenderTarget = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.renderTarget);
+    this.renderer.render(scene, this.headCamera);
+    this.renderer.setRenderTarget(currentRenderTarget);
+  }
+
+  public setMode(mode: CameraMode): void {
+    this.mode = mode;
+    this.controls.enabled = mode === 'third_person';
+    Logger.info(`CameraManager: Switched to ${mode}`);
+  }
+
+  public getMainCamera(): THREE.PerspectiveCamera {
+    return this.mainCamera;
+  }
+
+  public getRenderTarget(): THREE.WebGLRenderTarget {
+    return this.renderTarget;
+  }
+}

@@ -1,5 +1,6 @@
 /**
  * Zustand store for world-specific state (physics, objects, camera).
+ * Includes session persistence logic.
  */
 
 import { create } from 'zustand';
@@ -25,9 +26,13 @@ interface WorldState {
   setGodModeOpen: (open: boolean) => void;
   addObject: (obj: WorldObject) => void;
   removeObject: (id: string) => void;
+  saveSession: () => void;
+  loadSession: () => void;
 }
 
-export const useWorldStore = create<WorldState>((set) => ({
+const STORAGE_KEY = 'synthia_world_session';
+
+export const useWorldStore = create<WorldState>((set, get) => ({
   objects: [],
   gravity: -9.81,
   globalFriction: 0.5,
@@ -38,12 +43,55 @@ export const useWorldStore = create<WorldState>((set) => ({
   godModeOpen: false,
   sessionName: 'Default Session',
 
-  setGravity: (gravity) => set({ gravity }),
-  setGlobalFriction: (globalFriction) => set({ globalFriction }),
-  setBodyType: (bodyType) => set({ bodyType }),
-  setBodyMode: (bodyMode) => set({ bodyMode }),
+  setGravity: (gravity) => {
+    set({ gravity });
+    get().saveSession();
+  },
+  setGlobalFriction: (globalFriction) => {
+    set({ globalFriction });
+    get().saveSession();
+  },
+  setBodyType: (bodyType) => {
+    set({ bodyType });
+    get().saveSession();
+  },
+  setBodyMode: (bodyMode) => {
+    set({ bodyMode });
+    get().saveSession();
+  },
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setGodModeOpen: (godModeOpen) => set({ godModeOpen }),
-  addObject: (obj) => set((state) => ({ objects: [...state.objects, obj] })),
-  removeObject: (id) => set((state) => ({ objects: state.objects.filter(o => o.id !== id) })),
+  addObject: (obj) => {
+    set((state) => ({ objects: [...state.objects, obj] }));
+    get().saveSession();
+  },
+  removeObject: (id) => {
+    set((state) => ({ objects: state.objects.filter(o => o.id !== id) }));
+    get().saveSession();
+  },
+
+  saveSession: () => {
+    const state = get();
+    const data = {
+      sessionName: state.sessionName,
+      spawnPoint: state.spawnPoint,
+      objects: state.objects,
+      gravity: state.gravity,
+      globalFriction: state.globalFriction,
+      bodyType: state.bodyType,
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  },
+
+  loadSession: () => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try {
+        const data = JSON.parse(saved);
+        set({ ...data });
+      } catch (e) {
+        console.error('Failed to load world session', e);
+      }
+    }
+  }
 }));

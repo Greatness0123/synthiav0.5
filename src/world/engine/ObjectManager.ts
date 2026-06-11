@@ -1,0 +1,141 @@
+/**
+ * Manages spawning, moving, resizing, and deleting world objects.
+ */
+
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { ObjectPreset, OBJECT_PRESETS } from '../../constants/objectPresets';
+import { logger as Logger } from '../../utils/logger';
+import { AudioEngine } from './AudioEngine';
+
+export interface WorldObject {
+  id: string;
+  preset: ObjectPreset;
+  mesh: THREE.Mesh | THREE.Group;
+  rigidBody?: RAPIER.RigidBody;
+  colliders: RAPIER.Collider[];
+}
+
+export class ObjectManager {
+  private world: RAPIER.World;
+  private scene: THREE.Scene;
+  private objects: Map<string, WorldObject> = new Map();
+  private audioEngine: AudioEngine;
+
+  constructor(world: RAPIER.World, scene: THREE.Scene, audioEngine: AudioEngine) {
+    this.world = world;
+    this.scene = scene;
+    this.audioEngine = audioEngine;
+  }
+
+  public spawnObject(presetId: string, position: THREE.Vector3): WorldObject | null {
+    const preset = OBJECT_PRESETS.find(p => p.id === presetId);
+    if (!preset) return null;
+
+    const id = Math.random().toString(36).substr(2, 9);
+
+    if (preset.id === 'piano') {
+      return this.spawnPiano(id, preset, position);
+    }
+
+    // Standard primitive spawn
+    const rbDesc = preset.mass > 0 ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.fixed();
+    rbDesc.setTranslation(position.x, position.y, position.z);
+    const rigidBody = this.world.createRigidBody(rbDesc);
+
+    let geometry: THREE.BufferGeometry;
+    let colDesc: RAPIER.ColliderDesc;
+
+    switch (preset.id) {
+      case 'sphere':
+        geometry = new THREE.SphereGeometry(0.5);
+        colDesc = RAPIER.ColliderDesc.ball(0.5);
+        break;
+      case 'cylinder':
+        geometry = new THREE.CylinderGeometry(0.5, 0.5, 1);
+        colDesc = RAPIER.ColliderDesc.cylinder(0.5, 0.5);
+        break;
+      case 'cube':
+      default:
+        geometry = new THREE.BoxGeometry(1, 1, 1);
+        colDesc = RAPIER.ColliderDesc.cuboid(0.5, 0.5, 0.5);
+        break;
+    }
+
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.copy(position);
+    this.scene.add(mesh);
+
+    const collider = this.world.createCollider(colDesc, rigidBody);
+    collider.setRestitution(preset.restitution);
+    collider.setFriction(preset.friction);
+
+    const worldObject: WorldObject = {
+      id,
+      preset,
+      mesh,
+      rigidBody,
+      colliders: [collider]
+    };
+
+    this.objects.set(id, worldObject);
+    return worldObject;
+  }
+
+  private spawnPiano(id: string, preset: ObjectPreset, position: THREE.Vector3): WorldObject {
+    const group = new THREE.Group();
+    group.position.copy(position);
+    this.scene.add(group);
+
+    const rbDesc = RAPIER.RigidBodyDesc.fixed();
+    rbDesc.setTranslation(position.x, position.y, position.z);
+    const rigidBody = this.world.createRigidBody(rbDesc);
+
+    const colliders: RAPIER.Collider[] = [];
+
+    // Create 88 keys
+    for (let i = 0; i < 88; i++) {
+      const isBlack = [1, 3, 6, 8, 10].includes((i + 9) % 12);
+      const width = isBlack ? 0.012 : 0.022;
+      const height = isBlack ? 0.022 : 0.015;
+      const depth = isBlack ? 0.08 : 0.12;
+      const color = isBlack ? 0x1a1a1a : 0xe8e8e8;
+
+      const geo = new THREE.BoxGeometry(width, height, depth);
+      const mat = new THREE.MeshStandardMaterial({ color });
+      const mesh = new THREE.Mesh(geo, mat);
+
+      const xOffset = (i - 44) * 0.023; // Simple spacing
+      const yOffset = isBlack ? 0.015 : 0;
+      const zOffset = isBlack ? -0.02 : 0;
+
+      mesh.position.set(xOffset, yOffset, zOffset);
+      group.add(mesh);
+
+      const colDesc = RAPIER.ColliderDesc.cuboid(width / 2, height / 2, depth / 2);
+      colDesc.setTranslation(xOffset, yOffset, zOffset);
+      colDesc.setSensor(true);
+      const collider = this.world.createCollider(colDesc, rigidBody);
+      // TODO: Map collider handle to note
+      colliders.push(collider);
+    }
+
+    const worldObject: WorldObject = { id, preset, mesh: group, rigidBody, colliders };
+    this.objects.set(id, worldObject);
+    return worldObject;
+  }
+
+  public deleteObject(id: string): void {
+    const obj = this.objects.get(id);
+    if (!obj) return;
+
+    this.scene.remove(obj.mesh);
+    if (obj.rigidBody) this.world.removeRigidBody(obj.rigidBody);
+    this.objects.delete(id);
+  }
+
+  public getObjects(): Map<string, WorldObject> {
+    return this.objects;
+  }
+}
