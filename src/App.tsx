@@ -1,0 +1,33 @@
+/**
+ * Main application entry point and root component.
+ */
+
+import { AppShell } from './components/layout/AppShell';
+import { WorldViewport } from './components/world/WorldViewport';
+import { AgentStatus } from './components/agent/AgentStatus';
+import { ThoughtBank } from './components/agent/ThoughtBank';
+import { InjectionInput } from './components/agent/InjectionInput';
+import { MemoryViewer } from './components/agent/MemoryViewer';
+import { GodModePanel } from './components/godmode/GodModePanel';
+import { ExportModal } from './components/export/ExportModal';
+
+function App() {
+  return (
+    <AppShell
+      godModePanel={<GodModePanel />}
+      rightPanel={
+        <div className="flex flex-col h-full overflow-hidden">
+          <AgentStatus />
+          <ThoughtBank />
+          <InjectionInput />
+          <MemoryViewer />
+        </div>
+      }
+    >
+      <WorldViewport />
+      <ExportModal />
+    </AppShell>
+  );
+}
+
+export default App;
