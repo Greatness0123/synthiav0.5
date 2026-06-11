@@ -1,29 +1,27 @@
-# Jules Progress Report — Phase 2
+# Jules Progress Report — Phase 3
 
-## What was built in Phase 2
-- **World Engine**: Three.js scene management with main and head cameras.
-- **Physics Engine**: Rapier3D integration with WASM loading and real-time gravity/friction control.
-- **Ragdoll System**: ~80 joint humanoid skeleton with category-based bone thickness.
-- **PD Controller**: Per-joint torque-based positioning (Kp: 150, Kd: 12).
-- **Balance Monitor**: Real-time CoM calculation, support polygon (XZ convex hull), and fall detection.
-- **Audio Engine**: Tone.js sampler with 88-key piano samples and collision noise synthesis.
-- **Object Manager**: CRUD for world objects, including a detailed interactive 88-key piano.
-- **Motor Program Executor**: Phase-based sequential execution with break signal evaluation.
-- **Session Persistence**: Debounced serialization of world state to local storage.
-- **UI Integration**: `WorldViewport` now initializes the engine; God Mode controls wired to physics.
+## What was built in Phase 3
+- **Coordinator Server**: Node.js Fastify server with WebSocket support for Machine A.
+- **Agent Loop System**: Multi-agent capable cycle management with cycle timing and state buffering.
+- **Local Embedding Engine**: Integrated `@xenova/transformers` for 384-dim vector embeddings.
+- **Vector Memory**: Supabase integration with `pgvector` similarity search and automated pruning.
+- **Inference Pipeline**: Custom raw text stream handler for Kaggle endpoints with `---ACTION---` parsing.
+- **Dataset Export**: LeRobot (Parquet + MP4) and JSONL export system using `apache-arrow` and `ffmpeg`.
+- **Reliability**: Reconnection manager with exponential backoff and Supabase keepalive pings.
 
 ## Key Files
-- `src/world/engine/`: Core simulation logic (World, Physics, Ragdoll, PD, etc.).
-- `src/world/hooks/`: React hooks for world and ragdoll state.
-- `src/world/programs/`: Primitive motor programs (JSON).
-- `PHASE2_DOCS.md`: Detailed technical documentation for the new systems.
+- `coordinator/src/server.ts`: Main entry point and WebSocket hub.
+- `coordinator/src/agentLoop.ts`: Cognitive cycle orchestration.
+- `coordinator/src/memoryManager.ts`: Vector DB interface.
+- `coordinator/src/datasetExporter.ts`: Multi-format data export.
+- `coordinator/PHASE3_DOCS.md`: Comprehensive protocol and setup documentation.
 
 ## Design Updates
-- Joints: White spheres (0.03m).
-- Bones: White capsules (0.015m for spine/limbs, 0.005m for extremities).
-- Piano: 88 individual white/black keys with sensor colliders and Tone.js mapping.
+- Shifted to `apache-arrow` for robust Parquet generation.
+- Implemented `node-abort-controller` for fetch timeouts in Node.js environments.
+- Standardized `InferPayload` and `InferResponse` schemas across frontend and coordinator.
 
-## Next Steps (Phase 3)
-- Integration with AI inference engine.
-- Real-time sensor data streaming.
-- Learned motor program generation and refinement.
+## Next Steps (Phase 4)
+- AI model fine-tuning on exported datasets.
+- Advanced motor program synthesis.
+- Multi-agent collaborative tasks.
