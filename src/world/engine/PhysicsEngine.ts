@@ -29,8 +29,8 @@ export class PhysicsEngine {
   }
 
   public step(): void {
-    if (!this.initialized || !this.world || !this.eventQueue) return;
-    this.world.step(this.eventQueue);
+    if (!this.initialized || !this.world) return;
+    this.world.step();
   }
 
   public setGravity(y: number): void {

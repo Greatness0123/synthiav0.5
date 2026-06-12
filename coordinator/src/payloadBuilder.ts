@@ -26,23 +26,23 @@ export class PayloadBuilder {
     [...relevantMemories, ...recentMemories].forEach(m => memoryMap.set(m.id, m));
     const combinedMemories = Array.from(memoryMap.values());
 
-    const pendingInjection = injectionQueue.dequeue(agentId);
+    const { item: pendingInjection } = injectionQueue.dequeue(agentId);
 
     const payload: InferPayload = {
       agent_id: agentId,
       heartbeat: worldState.heartbeat,
       visual_context: {
         description: `Frame ${worldState.frame}. Light is ${worldState.lightState}.`,
-        objects: worldState.objects,
+        objects: worldState.objects || [],
       },
-      audio_context: worldState.audio,
+      audio_context: worldState.audio || {},
       proprioception: {
-        joints: worldState.joints,
+        joints: worldState.joints || {},
       },
       goal: worldState.goal || directives.goal,
       memories: combinedMemories,
       directive: directives.mode,
-      pending_injection: pendingInjection,
+      pending_injection: pendingInjection || null,
       skills: [], // To be populated from skillStore if needed
     };
 
