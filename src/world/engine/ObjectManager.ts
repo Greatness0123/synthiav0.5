@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ObjectPreset, OBJECT_PRESETS } from '../../constants/objectPresets';
-import { logger as Logger } from '../../utils/logger';
 import { AudioEngine } from './AudioEngine';
 
 export interface WorldObject {
@@ -14,25 +13,16 @@ export interface WorldObject {
   mesh: THREE.Mesh | THREE.Group;
   rigidBody?: RAPIER.RigidBody;
   colliders: RAPIER.Collider[];
-  onContact?: (other: RAPIER.Collider) => void;
 }
 
 export class ObjectManager {
   private world: RAPIER.World;
   private scene: THREE.Scene;
   private objects: Map<string, WorldObject> = new Map();
-  private audioEngine: AudioEngine;
 
-  constructor(world: RAPIER.World, scene: THREE.Scene, audioEngine: AudioEngine) {
+  constructor(world: RAPIER.World, scene: THREE.Scene, _audioEngine: AudioEngine) {
     this.world = world;
     this.scene = scene;
-    this.audioEngine = audioEngine;
-  }
-
-  private eventCallback: ((type: string, data: any) => void) | null = null;
-
-  public setEventCallback(cb: (type: string, data: any) => void) {
-    this.eventCallback = cb;
   }
 
   public spawnObject(presetId: string, position: THREE.Vector3): WorldObject | null {
@@ -77,7 +67,6 @@ export class ObjectManager {
     const collider = this.world.createCollider(colDesc, rigidBody);
     collider.setRestitution(preset.restitution);
     collider.setFriction(preset.friction);
-    collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 
     const worldObject: WorldObject = {
       id,
@@ -124,15 +113,8 @@ export class ObjectManager {
       const colDesc = RAPIER.ColliderDesc.cuboid(width / 2, height / 2, depth / 2);
       colDesc.setTranslation(xOffset, yOffset, zOffset);
       colDesc.setSensor(true);
-      colDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
       const collider = this.world.createCollider(colDesc, rigidBody);
-
-      // Store note on collider for retrieval during contact
-      const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-      const oct = Math.floor(i / 12);
-      const noteName = notes[i % 12] + oct;
-      (collider as any)._synthiaNote = noteName;
-
+      // TODO: Map collider handle to note
       colliders.push(collider);
     }
 
@@ -152,32 +134,5 @@ export class ObjectManager {
 
   public getObjects(): Map<string, WorldObject> {
     return this.objects;
-  }
-
-  public update() {
-    this.world.contactPairEvents((handle1, handle2, started) => {
-      if (!started) return;
-
-      const col1 = this.world.getCollider(handle1);
-      const col2 = this.world.getCollider(handle2);
-      if (!col1 || !col2) return;
-
-      const note = (col1 as any)._synthiaNote || (col2 as any)._synthiaNote;
-      if (note && this.eventCallback) {
-        this.eventCallback('piano_note', { note });
-        this.audioEngine.playNote(note);
-      }
-
-      // Button flash logic
-      this.objects.forEach(obj => {
-        if (obj.preset.id === 'button' && (obj.colliders.includes(col1) || obj.colliders.includes(col2))) {
-          if (this.eventCallback) this.eventCallback('button_press', { id: obj.id });
-          (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-          setTimeout(() => {
-            if (obj.mesh) (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xcc0000 });
-          }, 200);
-        }
-      });
-    });
   }
 }

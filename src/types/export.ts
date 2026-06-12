@@ -1,7 +1,9 @@
 // Kept in sync with frontend/src/types — update both if schema changes
 
+export type ExportFormat = 'lerobot' | 'jsonl' | 'csv' | 'LeRobot' | 'JSONL' | 'CSV';
+
 export interface ExportConfig {
-  format: 'lerobot' | 'jsonl' | 'csv'
+  format: ExportFormat
   agentIds: string[]
   scope: 'all' | 'date_range' | 'session' | 'heartbeat_range'
   dateFrom?: string        // ISO string

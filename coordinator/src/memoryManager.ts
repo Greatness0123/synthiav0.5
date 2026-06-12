@@ -3,7 +3,7 @@
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { embeddingEngine } from './embeddingEngine.js';
+import { embeddingEngine } from './embeddingEngine';
 
 export interface MemoryEntry {
   memory_id: string;

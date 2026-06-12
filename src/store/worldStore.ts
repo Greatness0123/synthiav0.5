@@ -16,8 +16,6 @@ interface WorldState {
   cameraMode: CameraMode;
   godModeOpen: boolean;
   sessionName: string;
-  lightState: 'day' | 'night';
-  dayNightCycleMs: number;
 
   // Actions
   setGravity: (gravity: number) => void;
@@ -26,8 +24,6 @@ interface WorldState {
   setBodyMode: (mode: BodyMode) => void;
   setCameraMode: (mode: CameraMode) => void;
   setGodModeOpen: (open: boolean) => void;
-  setLightState: (state: 'day' | 'night') => void;
-  setDayNightCycleMs: (ms: number) => void;
   addObject: (obj: WorldObject) => void;
   removeObject: (id: string) => void;
   saveSession: () => void;
@@ -46,8 +42,6 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   cameraMode: 'third_person',
   godModeOpen: false,
   sessionName: 'Default Session',
-  lightState: 'day',
-  dayNightCycleMs: 600000,
 
   setGravity: (gravity) => {
     set({ gravity });
@@ -67,8 +61,6 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   },
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setGodModeOpen: (godModeOpen) => set({ godModeOpen }),
-  setLightState: (lightState) => set({ lightState }),
-  setDayNightCycleMs: (dayNightCycleMs) => set({ dayNightCycleMs }),
   addObject: (obj) => {
     set((state) => ({ objects: [...state.objects, obj] }));
     get().saveSession();
