@@ -10,9 +10,14 @@ export class PhysicsEngine {
   private eventQueue: RAPIER.EventQueue | null = null;
   private initialized = false;
 
+  private static wasmInitialized = false;
+
   public async init(): Promise<void> {
     try {
-      await RAPIER.init();
+      if (!PhysicsEngine.wasmInitialized) {
+        await RAPIER.init();
+        PhysicsEngine.wasmInitialized = true;
+      }
       this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
       this.eventQueue = new RAPIER.EventQueue(true);
       this.initialized = true;
@@ -46,7 +51,7 @@ export class PhysicsEngine {
 
   public drainEvents(onContact: (handle1: number, handle2: number, started: boolean) => void): void {
     if (this.eventQueue) {
-      this.eventQueue.drainContactEvents((handle1, handle2, started) => {
+      (this.eventQueue as any).drainContactForceEvents((handle1: number, handle2: number, started: boolean) => {
         onContact(handle1, handle2, started);
       });
     }

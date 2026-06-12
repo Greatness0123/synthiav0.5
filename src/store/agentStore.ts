@@ -16,11 +16,6 @@ interface AgentState {
   lightState: 'day' | 'night';
   status: AgentStatus;
   pendingInjection: string | null;
-  currentThought: string;
-  rehydrationSummary: string;
-  hasRehydrated: boolean;
-  masteredSkills: string[];
-  injectionQueue: string[];
 
   // Actions
   addThought: (thought: Thought) => void;
@@ -29,14 +24,6 @@ interface AgentState {
   setCurrentGoal: (goal: string | null) => void;
   setPendingInjection: (text: string | null) => void;
   setStatus: (status: AgentStatus) => void;
-  setCurrentThought: (text: string) => void;
-  appendThoughtToken: (token: string) => void;
-  setRehydrationSummary: (text: string) => void;
-  appendRehydrationToken: (token: string) => void;
-  setHasRehydrated: (val: boolean) => void;
-  addMasteredSkill: (skill: string) => void;
-  setInjectionQueue: (queue: string[]) => void;
-  setRung: (rung: number) => void;
   incrementHeartbeat: () => void;
 }
 
@@ -51,11 +38,6 @@ export const useAgentStore = create<AgentState>((set) => ({
   lightState: 'day',
   status: 'idle',
   pendingInjection: null,
-  currentThought: '',
-  rehydrationSummary: '',
-  hasRehydrated: false,
-  masteredSkills: [],
-  injectionQueue: [],
 
   addThought: (thought) => set((state) => ({ thoughts: [...state.thoughts, thought] })),
   addMemory: (memory) => set((state) => ({ memories: [...state.memories, memory] })),
@@ -63,13 +45,5 @@ export const useAgentStore = create<AgentState>((set) => ({
   setCurrentGoal: (currentGoal) => set({ currentGoal }),
   setPendingInjection: (pendingInjection) => set({ pendingInjection }),
   setStatus: (status) => set({ status }),
-  setCurrentThought: (currentThought) => set({ currentThought }),
-  appendThoughtToken: (token) => set((state) => ({ currentThought: state.currentThought + token })),
-  setRehydrationSummary: (rehydrationSummary) => set({ rehydrationSummary }),
-  appendRehydrationToken: (token) => set((state) => ({ rehydrationSummary: state.rehydrationSummary + token })),
-  setHasRehydrated: (hasRehydrated) => set({ hasRehydrated }),
-  addMasteredSkill: (skill) => set((state) => ({ masteredSkills: [...state.masteredSkills, skill] })),
-  setInjectionQueue: (injectionQueue) => set({ injectionQueue }),
-  setRung: (currentRung) => set({ currentRung }),
   incrementHeartbeat: () => set((state) => ({ heartbeat: state.heartbeat + 1 })),
 }));

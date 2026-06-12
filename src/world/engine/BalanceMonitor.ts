@@ -3,7 +3,6 @@
  */
 
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
 import { RagdollJoint } from './RagdollBuilder';
 
 export interface BalanceState {
@@ -15,7 +14,6 @@ export interface BalanceState {
 
 export class BalanceMonitor {
   private lastComPosition: THREE.Vector3 = new THREE.Vector3();
-  private stableTimer: number = 0;
 
   public update(joints: Map<string, RagdollJoint>): BalanceState {
     const comPosition = new THREE.Vector3();

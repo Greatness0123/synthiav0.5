@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ObjectPreset, OBJECT_PRESETS } from '../../constants/objectPresets';
-import { logger as Logger } from '../../utils/logger';
 import { AudioEngine } from './AudioEngine';
 
 export interface WorldObject {
@@ -14,25 +13,16 @@ export interface WorldObject {
   mesh: THREE.Mesh | THREE.Group;
   rigidBody?: RAPIER.RigidBody;
   colliders: RAPIER.Collider[];
-  onContact?: (other: RAPIER.Collider) => void;
 }
 
 export class ObjectManager {
   private world: RAPIER.World;
   private scene: THREE.Scene;
   private objects: Map<string, WorldObject> = new Map();
-  private audioEngine: AudioEngine;
 
-  constructor(world: RAPIER.World, scene: THREE.Scene, audioEngine: AudioEngine) {
+  constructor(world: RAPIER.World, scene: THREE.Scene, _audioEngine: AudioEngine) {
     this.world = world;
     this.scene = scene;
-    this.audioEngine = audioEngine;
-  }
-
-  private eventCallback: ((type: string, data: any) => void) | null = null;
-
-  public setEventCallback(cb: (type: string, data: any) => void) {
-    this.eventCallback = cb;
   }
 
   public spawnObject(presetId: string, position: THREE.Vector3): WorldObject | null {
@@ -77,7 +67,6 @@ export class ObjectManager {
     const collider = this.world.createCollider(colDesc, rigidBody);
     collider.setRestitution(preset.restitution);
     collider.setFriction(preset.friction);
-    collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 
     const worldObject: WorldObject = {
       id,
@@ -124,15 +113,8 @@ export class ObjectManager {
       const colDesc = RAPIER.ColliderDesc.cuboid(width / 2, height / 2, depth / 2);
       colDesc.setTranslation(xOffset, yOffset, zOffset);
       colDesc.setSensor(true);
-      colDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
       const collider = this.world.createCollider(colDesc, rigidBody);
-
-      // Store note on collider for retrieval during contact
-      const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-      const oct = Math.floor(i / 12);
-      const noteName = notes[i % 12] + oct;
-      (collider as any)._synthiaNote = noteName;
-
+      // TODO: Map collider handle to note
       colliders.push(collider);
     }
 

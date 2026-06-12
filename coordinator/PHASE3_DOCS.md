@@ -76,7 +76,7 @@ The Coordinator Server (Machine A) acts as the bridge between the SYNTHIA Fronte
    ```
 
 3. **Database Setup**:
-   Run the SQL provided in `jules.md` or the user requirements within the Supabase SQL Editor to create the necessary tables and the `match_memories` RPC.
+   Run the SQL provided in `supabase_schema.sql` in the project root within the Supabase SQL Editor to create the necessary tables and the `match_memories` RPC.
 
 4. **Run the Server**:
    ```bash

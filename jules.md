@@ -1,26 +1,27 @@
-# Jules Progress Report — Phase 4
+# Jules Progress Report — Phase 3
 
-## What was built in Phase 4
-- **Kaggle Inference Server**: A self-contained Python server (`kaggle_server.py`) optimized for Kaggle T4x2.
-- **VLM Integration**: Qwen2.5-VL-7B-Instruct with 4-bit quantization (bitsandbytes).
-- **Audio Perception**: Integrated CLAP (laion-clap) for real-time audio environment classification.
-- **Dynamic Prompt Engineering**: 12-block system prompt builder with support for humanoid, quadruped, robotic arm, and custom body types.
-- **Streaming Pipeline**: Real-time token streaming with `TextIteratorStreamer` and `---ACTION---` separator.
-- **Infrastructure**: Automated fxTunnel (frp) setup for public endpoint exposure and 30-minute session checkpointing.
+## What was built in Phase 3
+- **Coordinator Server**: Node.js Fastify server with WebSocket support for Machine A.
+- **Agent Loop System**: Multi-agent capable cycle management with cycle timing and state buffering.
+- **Local Embedding Engine**: Integrated `@xenova/transformers` for 384-dim vector embeddings.
+- **Vector Memory**: Supabase integration with `pgvector` similarity search and automated pruning.
+- **Inference Pipeline**: Custom raw text stream handler for Kaggle endpoints with `---ACTION---` parsing.
+- **Dataset Export**: LeRobot (Parquet + MP4) and JSONL export system using `apache-arrow` and `ffmpeg`.
+- **Reliability**: Reconnection manager with exponential backoff and Supabase keepalive pings.
 
 ## Key Files
-- `kaggle_server.py`: The monolithic brain server for Kaggle deployment.
-- `PHASE4_DOCS.md`: Deployment and configuration guide.
+- `coordinator/src/server.ts`: Main entry point and WebSocket hub.
+- `coordinator/src/agentLoop.ts`: Cognitive cycle orchestration.
+- `coordinator/src/memoryManager.ts`: Vector DB interface.
+- `coordinator/src/datasetExporter.ts`: Multi-format data export.
+- `coordinator/PHASE3_DOCS.md`: Comprehensive protocol and setup documentation.
 
 ## Design Updates
-- Reconciled `InferPayload` schema between TypeScript and Pydantic.
-- Implemented natural language body definitions for improved grounding.
-- Switched to session-state checkpointing instead of full model state-dicts for reliability.
+- Shifted to `apache-arrow` for robust Parquet generation.
+- Implemented `node-abort-controller` for fetch timeouts in Node.js environments.
+- Standardized `InferPayload` and `InferResponse` schemas across frontend and coordinator.
 
-## Next Steps (Phase 5)
+## Next Steps (Phase 4)
 - AI model fine-tuning on exported datasets.
 - Advanced motor program synthesis.
 - Multi-agent collaborative tasks.
-
-## Status Update — Phase 5 COMPLETE
-The full AI-in-the-loop system is now operational. All components (Physics, World, Coordinator, and Inference) are integrated. The agent can perceive the world, think via the Kaggle VLM, and act on the ragdoll body.

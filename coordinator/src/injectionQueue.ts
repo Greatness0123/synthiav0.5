@@ -5,20 +5,17 @@
 export class InjectionQueue {
   private queues: Map<string, string[]> = new Map();
 
-  enqueue(text: string, agentId: string): string[] {
+  enqueue(text: string, agentId: string): void {
     if (!this.queues.has(agentId)) {
       this.queues.set(agentId, []);
     }
-    const queue = this.queues.get(agentId)!;
-    queue.push(text);
-    return [...queue];
+    this.queues.get(agentId)!.push(text);
   }
 
-  dequeue(agentId: string): { item: string | null, queue: string[] } {
+  dequeue(agentId: string): string | null {
     const queue = this.queues.get(agentId);
-    if (!queue || queue.length === 0) return { item: null, queue: [] };
-    const item = queue.shift() || null;
-    return { item, queue: [...queue] };
+    if (!queue || queue.length === 0) return null;
+    return queue.shift() || null;
   }
 }
 
