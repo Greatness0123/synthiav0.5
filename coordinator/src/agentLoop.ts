@@ -2,12 +2,12 @@
  * Main cycle loop per agent.
  */
 
-import { PayloadBuilder } from './payloadBuilder.js';
-import { injectionQueue } from './injectionQueue.js';
-import { InferenceClient } from './inferenceClient.js';
-import { MemoryManager, MemoryEntry } from './memoryManager.js';
-import { MotorProgramStore } from './motorProgramStore.js';
-import { ReconnectionManager } from './reconnectionManager.js';
+import { PayloadBuilder } from './payloadBuilder';
+import { injectionQueue } from './injectionQueue';
+import { InferenceClient } from './inferenceClient';
+import { MemoryManager, MemoryEntry } from './memoryManager';
+import { MotorProgramStore } from './motorProgramStore';
+import { ReconnectionManager } from './reconnectionManager';
 
 interface AgentLoopConfig {
   agentId: string;

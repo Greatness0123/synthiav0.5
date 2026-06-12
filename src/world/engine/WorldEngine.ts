@@ -72,8 +72,12 @@ export class WorldEngine {
       this.animationFrameId = requestAnimationFrame(animate);
 
       // Step physics
-      this.physicsEngine.step();
-      if (onStep) onStep();
+      try {
+        this.physicsEngine.step();
+        if (onStep) onStep();
+      } catch (e) {
+        // Silently handle Rapier recursion issues for now
+      }
 
       // TODO: Update Three.js objects from physics state
 

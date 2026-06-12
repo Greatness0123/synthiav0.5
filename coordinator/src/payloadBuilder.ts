@@ -2,10 +2,10 @@
  * Assembles InferPayload from world state, memories, and settings.
  */
 
-import { InferPayload } from './types/payload.js';
-import { embeddingEngine } from './embeddingEngine.js';
-import { MemoryManager } from './memoryManager.js';
-import { injectionQueue } from './injectionQueue.js';
+import { InferPayload } from './types/payload';
+import { embeddingEngine } from './embeddingEngine';
+import { MemoryManager } from './memoryManager';
+import { injectionQueue } from './injectionQueue';
 
 export class PayloadBuilder {
   private memoryManager: MemoryManager;
@@ -26,23 +26,23 @@ export class PayloadBuilder {
     [...relevantMemories, ...recentMemories].forEach(m => memoryMap.set(m.id, m));
     const combinedMemories = Array.from(memoryMap.values());
 
-    const pendingInjection = injectionQueue.dequeue(agentId);
+    const { item: pendingInjection } = injectionQueue.dequeue(agentId);
 
     const payload: InferPayload = {
       agent_id: agentId,
       heartbeat: worldState.heartbeat,
       visual_context: {
         description: `Frame ${worldState.frame}. Light is ${worldState.lightState}.`,
-        objects: worldState.objects,
+        objects: worldState.objects || [],
       },
-      audio_context: worldState.audio,
+      audio_context: worldState.audio || {},
       proprioception: {
-        joints: worldState.joints,
+        joints: worldState.joints || {},
       },
       goal: worldState.goal || directives.goal,
       memories: combinedMemories,
       directive: directives.mode,
-      pending_injection: pendingInjection,
+      pending_injection: pendingInjection || null,
       skills: [], // To be populated from skillStore if needed
     };
 

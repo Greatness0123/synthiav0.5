@@ -33,8 +33,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     const init = async () => {
       try {
         Logger.info('useWorld: Initializing physics...');
-        physicsEngineRef.current = new PhysicsEngine();
-        await physicsEngineRef.current.init();
+        const physics = new PhysicsEngine();
+        await physics.init();
+        physicsEngineRef.current = physics;
 
         Logger.info('useWorld: Initializing audio...');
         audioEngineRef.current = new AudioEngine();
@@ -44,8 +45,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         Logger.info('useWorld: Initializing world engine...');
         worldEngineRef.current = new WorldEngine(containerRef.current!, physicsEngineRef.current);
 
+        const world = physicsEngineRef.current.getWorld();
         objectManagerRef.current = new ObjectManager(
-          physicsEngineRef.current.getWorld(),
+          world,
           worldEngineRef.current.getScene(),
           audioEngineRef.current
         );

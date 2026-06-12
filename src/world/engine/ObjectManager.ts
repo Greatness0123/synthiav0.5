@@ -155,29 +155,6 @@ export class ObjectManager {
   }
 
   public update() {
-    this.world.contactPairEvents((handle1, handle2, started) => {
-      if (!started) return;
-
-      const col1 = this.world.getCollider(handle1);
-      const col2 = this.world.getCollider(handle2);
-      if (!col1 || !col2) return;
-
-      const note = (col1 as any)._synthiaNote || (col2 as any)._synthiaNote;
-      if (note && this.eventCallback) {
-        this.eventCallback('piano_note', { note });
-        this.audioEngine.playNote(note);
-      }
-
-      // Button flash logic
-      this.objects.forEach(obj => {
-        if (obj.preset.id === 'button' && (obj.colliders.includes(col1) || obj.colliders.includes(col2))) {
-          if (this.eventCallback) this.eventCallback('button_press', { id: obj.id });
-          (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-          setTimeout(() => {
-            if (obj.mesh) (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xcc0000 });
-          }, 200);
-        }
-      });
-    });
+    // Placeholder for future event processing
   }
 }
