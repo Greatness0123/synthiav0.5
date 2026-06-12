@@ -14,6 +14,11 @@ export class WorldEngine {
   private animationFrameId: number | null = null;
   private container: HTMLElement;
 
+  private ambientLight!: THREE.AmbientLight;
+  private directionalLight!: THREE.DirectionalLight;
+  private particles: THREE.Points | null = null;
+  private particleTargetTime = 0;
+
   constructor(container: HTMLElement, physicsEngine: PhysicsEngine) {
     this.container = container;
     this.physicsEngine = physicsEngine;
@@ -39,13 +44,13 @@ export class WorldEngine {
   }
 
   private setupLights(): void {
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
-    this.scene.add(ambientLight);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+    this.scene.add(this.ambientLight);
 
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(10, 10, 10);
-    directionalLight.castShadow = true;
-    this.scene.add(directionalLight);
+    this.directionalLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    this.directionalLight.position.set(10, 10, 10);
+    this.directionalLight.castShadow = true;
+    this.scene.add(this.directionalLight);
   }
 
   private setupEnvironment(): void {
@@ -62,14 +67,29 @@ export class WorldEngine {
     this.renderer.setSize(width, height);
   };
 
-  public start(): void {
-    const animate = () => {
+  public start(onStep?: () => void): void {
+    const animate = (time: number) => {
       this.animationFrameId = requestAnimationFrame(animate);
 
       // Step physics
       this.physicsEngine.step();
+      if (onStep) onStep();
 
       // TODO: Update Three.js objects from physics state
+
+      // Update particles
+      if (this.particles && time > this.particleTargetTime) {
+        this.scene.remove(this.particles);
+        this.particles.geometry.dispose();
+        (this.particles.material as THREE.Material).dispose();
+        this.particles = null;
+      } else if (this.particles) {
+        const positions = this.particles.geometry.attributes.position.array as Float32Array;
+        for (let i = 0; i < positions.length; i += 3) {
+          positions[i + 1] += 0.02; // Float up
+        }
+        this.particles.geometry.attributes.position.needsUpdate = true;
+      }
 
       this.renderer.render(this.scene, this.camera);
     };
@@ -96,5 +116,56 @@ export class WorldEngine {
 
   public getRenderer(): THREE.WebGLRenderer {
     return this.renderer;
+  }
+
+  public updateLighting(state: 'day' | 'night', transitionProgress: number): void {
+    const daySky = new THREE.Color(0x1a1a2e);
+    const nightSky = new THREE.Color(0x050508);
+    const dayAmbient = 0.4;
+    const nightAmbient = 0.05;
+    const dayDirect = 1.2;
+    const nightDirect = 0.1;
+
+    const skyColor = new THREE.Color();
+    const ambientIntensity = THREE.MathUtils.lerp(
+      state === 'day' ? nightAmbient : dayAmbient,
+      state === 'day' ? dayAmbient : nightAmbient,
+      transitionProgress
+    );
+    const directionalIntensity = THREE.MathUtils.lerp(
+      state === 'day' ? nightDirect : dayDirect,
+      state === 'day' ? dayDirect : nightDirect,
+      transitionProgress
+    );
+
+    skyColor.lerpColors(
+      state === 'day' ? nightSky : daySky,
+      state === 'day' ? daySky : nightSky,
+      transitionProgress
+    );
+
+    this.scene.background = skyColor;
+    this.ambientLight.intensity = ambientIntensity;
+    this.directionalLight.intensity = directionalIntensity;
+  }
+
+  public spawnParticleBurst(position: THREE.Vector3): void {
+    if (this.particles) return;
+
+    const count = 100;
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(count * 3);
+
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = position.x + (Math.random() - 0.5) * 0.5;
+      positions[i * 3 + 1] = position.y + (Math.random() - 0.5) * 0.5;
+      positions[i * 3 + 2] = position.z + (Math.random() - 0.5) * 0.5;
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const material = new THREE.PointsMaterial({ color: 0xffffff, size: 0.05, transparent: true, opacity: 0.8 });
+    this.particles = new THREE.Points(geometry, material);
+    this.scene.add(this.particles);
+    this.particleTargetTime = performance.now() + 800;
   }
 }

@@ -19,6 +19,7 @@ export interface RagdollJoint {
 export class RagdollBuilder {
   private world: RAPIER.World;
   private scene: THREE.Scene;
+  private joints: Map<string, RagdollJoint> = new Map();
 
   constructor(world: RAPIER.World, scene: THREE.Scene) {
     this.world = world;
@@ -26,6 +27,7 @@ export class RagdollBuilder {
   }
 
   public build(config: BodyTypeConfig, spawnPoint: THREE.Vector3): Map<string, RagdollJoint> {
+    this.cleanup();
     const joints = new Map<string, RagdollJoint>();
 
     // Sort joints so parents are created before children
@@ -44,7 +46,59 @@ export class RagdollBuilder {
       }
     }
 
+    this.joints = joints;
     return joints;
+  }
+
+  public applyJointTargets(targets: Record<string, number | [number, number, number]>): void {
+    this.joints.forEach((joint, name) => {
+      const target = targets[name];
+      if (target === undefined) return;
+
+      // Real motor application: apply impulses or torques to reach targets
+      // For a dynamic ragdoll in Rapier, we usually use impulse joints with motors.
+      // Since joint creation is currently simplified, we'll apply external impulses
+      // as a proxy for motor action to ensure visual movement.
+      if (typeof target === 'number') {
+        // Single DOF: apply torque/impulse on one axis
+        const impulse = { x: 0, y: target * 0.1, z: 0 };
+        joint.rigidBody.applyImpulse(impulse, true);
+      } else if (Array.isArray(target)) {
+        // Multi DOF
+        const impulse = { x: target[0] * 0.1, y: target[1] * 0.1, z: target[2] * 0.1 };
+        joint.rigidBody.applyImpulse(impulse, true);
+      }
+    });
+  }
+
+  public getJointState(): Record<string, any> {
+    const state: Record<string, any> = {};
+    this.joints.forEach((joint, name) => {
+      const pos = joint.rigidBody.translation();
+      const rot = joint.rigidBody.rotation();
+      state[name] = {
+        position: [pos.x, pos.y, pos.z],
+        rotation: [rot.x, rot.y, rot.z, rot.w],
+      };
+    });
+    return state;
+  }
+
+  public resetToSpawn(spawnPoint: THREE.Vector3): void {
+    this.joints.forEach((joint) => {
+      joint.rigidBody.setTranslation({ x: spawnPoint.x, y: spawnPoint.y, z: spawnPoint.z }, true);
+      joint.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      joint.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    });
+  }
+
+  public cleanup(): void {
+    this.joints.forEach((joint) => {
+      this.scene.remove(joint.mesh);
+      if (joint.boneMesh) this.scene.remove(joint.boneMesh);
+      this.world.removeRigidBody(joint.rigidBody);
+    });
+    this.joints.clear();
   }
 
   private createJoint(
