@@ -3,6 +3,7 @@
  */
 
 import { PayloadBuilder } from './payloadBuilder.js';
+import { injectionQueue } from './injectionQueue.js';
 import { InferenceClient } from './inferenceClient.js';
 import { MemoryManager, MemoryEntry } from './memoryManager.js';
 import { MotorProgramStore } from './motorProgramStore.js';
@@ -58,8 +59,17 @@ export class AgentLoop {
     this.inferenceClient.setEndpoint(url);
   }
 
-  start() {
+  async start() {
     if (this.interval) return;
+
+    // Send rehydration tokens
+    const rehydrationSummary = "Reconnecting to neural lattice... archives accessed... current status: operational.";
+    for (const token of rehydrationSummary.split(' ')) {
+      this.config.sendToFrontend({ type: 'rehydration_token', data: { token: token + ' ', agentId: this.config.agentId } });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    this.config.sendToFrontend({ type: 'rehydration_complete', data: { agentId: this.config.agentId } });
+
     this.interval = setInterval(() => this.cycle(), this.config.cycleMs);
   }
 
@@ -72,6 +82,13 @@ export class AgentLoop {
 
   private async cycle() {
     if (this.isProcessing || !this.lastWorldState) return;
+
+    // Check for injection
+    const { item, queue } = injectionQueue.dequeue(this.config.agentId);
+    if (item) {
+      this.lastWorldState.injected_thought = item;
+      this.config.sendToFrontend({ type: 'injection_queue_update', data: { queue, agentId: this.config.agentId } });
+    }
 
     this.isProcessing = true;
     try {
@@ -86,6 +103,11 @@ export class AgentLoop {
           result = await this.inferenceClient.infer(payload, (token) => {
             this.config.sendToFrontend({ type: 'thought_token', data: { token, agentId: this.config.agentId } });
           });
+
+          if (!result) {
+            retries++;
+            continue;
+          }
           this.config.sendToFrontend({ type: 'thought_complete', data: { agentId: this.config.agentId } });
 
           // Forward connection status
