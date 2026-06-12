@@ -53,7 +53,8 @@ fastify.register(async (fastify) => {
             break;
 
           case 'inject_thought':
-            injectionQueue.enqueue(data.text, agentId);
+            const queue = injectionQueue.enqueue(data.text, agentId);
+            connection.socket.send(JSON.stringify({ type: 'injection_queue_update', data: { queue, agentId } }));
             break;
 
           case 'outcome':

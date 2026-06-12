@@ -9,6 +9,7 @@ import { AudioEngine } from '../engine/AudioEngine';
 import { ObjectManager } from '../engine/ObjectManager';
 import { RagdollBuilder } from '../engine/RagdollBuilder';
 import { useWorldStore } from '../../store/worldStore';
+import { useAgentStore } from '../../store/agentStore';
 import { synthiaToast } from '../../components/ui/Toast';
 import { STRINGS } from '../../constants/strings';
 import { logger as Logger } from '../../utils/logger';
@@ -23,6 +24,8 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   const ragdollBuilderRef = useRef<RagdollBuilder | null>(null);
 
   const worldStore = useWorldStore();
+  const agentStore = useAgentStore();
+  const pendingOutcomesRef = useRef<any[]>([]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -47,13 +50,29 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
           audioEngineRef.current
         );
 
+        objectManagerRef.current.setEventCallback((type, data) => {
+          if (type === 'piano_note') {
+            pendingOutcomesRef.current.push({
+              type: 'outcome',
+              data: { success: true, reward: 1.0, description: `Played piano note: ${data.note}` }
+            });
+          } else if (type === 'button_press') {
+            pendingOutcomesRef.current.push({
+              type: 'outcome',
+              data: { success: true, reward: 0.5, description: `Pressed button: ${data.id}` }
+            });
+          }
+        });
+
         ragdollBuilderRef.current = new RagdollBuilder(
           physicsEngineRef.current.getWorld(),
           worldEngineRef.current.getScene()
         );
 
         Logger.info('useWorld: Starting animation loop...');
-        worldEngineRef.current.start();
+        worldEngineRef.current.start(() => {
+          objectManagerRef.current?.update();
+        });
         setIsReady(true);
         Logger.info('useWorld: Initialization complete.');
       } catch (error) {
@@ -77,9 +96,81 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     }
   }, [worldStore.gravity]);
 
+  // Day/Night Cycle
+  useEffect(() => {
+    if (!isReady || !worldEngineRef.current) return;
+
+    const interval = setInterval(() => {
+      const nextState = worldStore.lightState === 'day' ? 'night' : 'day';
+      worldStore.setLightState(nextState);
+    }, worldStore.dayNightCycleMs);
+
+    return () => clearInterval(interval);
+  }, [isReady, worldStore.dayNightCycleMs, worldStore.lightState, worldStore]);
+
+  // Lighting Transition
+  useEffect(() => {
+    if (!worldEngineRef.current) return;
+
+    const startTime = Date.now();
+    const duration = 30000; // 30s transition
+
+    const update = () => {
+      const elapsed = Date.now() - startTime;
+      const progress = Math.min(elapsed / duration, 1);
+      worldEngineRef.current?.updateLighting(worldStore.lightState, progress);
+
+      if (progress < 1) {
+        requestAnimationFrame(update);
+      }
+    };
+
+    update();
+  }, [worldStore.lightState]);
+
   return {
     isReady,
+    getRagdoll: () => ragdollBuilderRef.current,
     spawnObject: (presetId: string, pos: THREE.Vector3) => objectManagerRef.current?.spawnObject(presetId, pos),
     deleteObject: (id: string) => objectManagerRef.current?.deleteObject(id),
+    captureWorldState: async () => {
+      if (!worldEngineRef.current || !ragdollBuilderRef.current || !audioEngineRef.current) return null;
+
+      const renderer = worldEngineRef.current.getRenderer();
+      const scene = worldEngineRef.current.getScene();
+      const camera = worldEngineRef.current.getCamera();
+
+      // Capture frame as JPEG
+      renderer.render(scene, camera);
+      const frame = renderer.domElement.toDataURL('image/jpeg', 0.7);
+
+      // Get joints
+      const joints = ragdollBuilderRef.current.getJointState();
+
+      // Get audio buffer
+      const audioBuffer = await audioEngineRef.current.getBuffer();
+
+      return {
+        frame,
+        joints,
+        audioBuffer,
+        lightState: worldStore.lightState,
+        timestamp: Date.now(),
+      };
+    },
+    detectOutcomes: () => {
+      const outcomes = [...pendingOutcomesRef.current];
+      pendingOutcomesRef.current = [];
+
+      // Example fall detection
+      if (agentStore.status === 'falling') {
+        outcomes.push({
+          type: 'outcome',
+          data: { success: false, reward: -1.0, description: 'Agent fell' }
+        });
+      }
+
+      return outcomes;
+    }
   };
 };

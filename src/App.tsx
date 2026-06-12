@@ -4,6 +4,7 @@
 
 import { AppShell } from './components/layout/AppShell';
 import { WorldViewport } from './components/world/WorldViewport';
+import { RehydrationModal } from './components/ui/RehydrationModal';
 import { AgentStatus } from './components/agent/AgentStatus';
 import { ThoughtBank } from './components/agent/ThoughtBank';
 import { InjectionInput } from './components/agent/InjectionInput';
@@ -26,6 +27,7 @@ function App() {
     >
       <WorldViewport />
       <ExportModal />
+      <RehydrationModal />
     </AppShell>
   );
 }
