@@ -2,10 +2,10 @@
  * Assembles InferPayload from world state, memories, and settings.
  */
 
-import { InferPayload } from './types/payload.js';
-import { embeddingEngine } from './embeddingEngine.js';
-import { MemoryManager } from './memoryManager.js';
-import { injectionQueue } from './injectionQueue.js';
+import { InferPayload } from './types/payload';
+import { embeddingEngine } from './embeddingEngine';
+import { MemoryManager } from './memoryManager';
+import { injectionQueue } from './injectionQueue';
 
 export class PayloadBuilder {
   private memoryManager: MemoryManager;

@@ -2,10 +2,8 @@
  * Modal for exporting simulation datasets.
  */
 
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useUIStore } from '../../store/uiStore';
-import { useCoordinator } from '../../world/hooks/useCoordinator';
-import { useConnectionStore } from '../../store/connectionStore';
 import { Panel } from '../ui/Panel';
 import { Button } from '../ui/Button';
 import * as Icons from '@phosphor-icons/react';
@@ -19,8 +17,6 @@ export const ExportModal: React.FC = () => {
   const [format, setFormat] = useState<ExportFormat>('LeRobot');
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const { sendMessage } = useCoordinator(null);
-  const { status } = useConnectionStore();
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -31,23 +27,10 @@ export const ExportModal: React.FC = () => {
   }, [setExportModalOpen]);
 
   const handleExport = () => {
-    if (status !== 'connected') {
-      synthiaToast.error('Must be connected to coordinator to export');
-      return;
-    }
     setIsExporting(true);
     synthiaToast.info(STRINGS.TOASTS.EXPORT_STARTED);
 
-    sendMessage('export_request', {
-      format: format.toLowerCase(),
-      includeVisuals: true,
-      includeThoughts: true,
-      includeJoints: true,
-      agentId: 'agent_a'
-    });
-
-    // We'll let the WebSocket message 'export_progress' handle progress in the future.
-    // For now, we simulate the UI completing for Phase 5 proof-of-concept.
+    // Simulate export progress
     const interval = setInterval(() => {
       setProgress(prev => {
         if (prev >= 100) {
@@ -57,9 +40,9 @@ export const ExportModal: React.FC = () => {
           synthiaToast.success(STRINGS.TOASTS.EXPORT_SUCCESS);
           return 0;
         }
-        return prev + 10;
+        return prev + 5;
       });
-    }, 200);
+    }, 100);
   };
 
   if (!exportModalOpen) return null;

@@ -6,32 +6,14 @@ import { useAgentStore } from '../../store/agentStore';
 import { SKILL_RUNGS } from '../../constants/progressionLadder';
 import { Badge } from '../ui/Badge';
 import { Brain, ChartLineUp, Pulse } from '@phosphor-icons/react';
-import { motion, useAnimation } from 'framer-motion';
-import { useEffect } from 'react';
 import { STRINGS } from '../../constants/strings';
 
 export const AgentStatus: React.FC = () => {
-  const { status, currentRung, heartbeat, masteredSkills } = useAgentStore();
+  const { status, currentRung, heartbeat, skills } = useAgentStore();
   const rung = SKILL_RUNGS[currentRung];
-  const controls = useAnimation();
-
-  useEffect(() => {
-    controls.start({
-      boxShadow: [
-        '0 0 0px 0px rgba(168, 85, 247, 0)',
-        '0 0 15px 2px rgba(168, 85, 247, 0.4)',
-        '0 0 0px 0px rgba(168, 85, 247, 0)'
-      ],
-      scale: [1, 1.02, 1],
-      transition: { duration: 0.6 }
-    });
-  }, [currentRung, controls]);
 
   return (
-    <motion.div
-      animate={controls}
-      className="p-4 border-b border-border space-y-3 shrink-0 bg-bg-panel"
-    >
+    <div className="p-4 border-b border-border space-y-3 shrink-0">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Brain size={20} className="text-accent-purple" weight="light" />
@@ -64,9 +46,9 @@ export const AgentStatus: React.FC = () => {
           <span className="text-[10px] font-mono">{heartbeat} HB</span>
         </div>
         <div className="flex items-center gap-1 text-text-tertiary">
-          <Badge variant="outline" className="lowercase">{STRINGS.AGENT.SKILLS_LOWER(masteredSkills.length)}</Badge>
+          <Badge variant="outline" className="lowercase">{STRINGS.AGENT.SKILLS_LOWER(skills.length)}</Badge>
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 };

@@ -4,7 +4,7 @@
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import fetch from 'node-fetch';
-import { ExportConfig } from './types/export.js';
+import { ExportConfig } from './types/export';
 import * as fs from 'fs';
 import * as path from 'path';
 import { tableFromArrays, tableToIPC } from 'apache-arrow';

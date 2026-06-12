@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useConnectionStore } from '../../store/connectionStore';
-import { useCoordinator } from '../../world/hooks/useCoordinator';
 import { Button } from '../ui/Button';
 import { STRINGS } from '../../constants/strings';
 import { CaretDown, CaretUp, Circle } from '@phosphor-icons/react';
@@ -12,20 +11,10 @@ export const ConnectionPanel: React.FC = () => {
   const {
     endpoint, setEndpoint,
     supabaseUrl, supabaseKey, setSupabaseConfig,
-    cycleMs, setCycleMs,
     status, rtt
   } = useConnectionStore();
-  const { sendMessage } = useCoordinator(null);
 
   const [dbExpanded, setDbExpanded] = useState(false);
-
-  const handleConnect = () => {
-    // Connection is handled by the useCoordinator hook observing the endpoint in the store.
-    // We can explicitly send Supabase config once connected.
-    if (status === 'connected') {
-      sendMessage('set_supabase', { url: supabaseUrl, key: supabaseKey });
-    }
-  };
 
   const statusColors = {
     connected: 'text-accent-green',
@@ -51,26 +40,9 @@ export const ConnectionPanel: React.FC = () => {
           />
         </div>
 
-        <Button variant="primary" size="sm" className="w-full text-[10px] uppercase tracking-widest" onClick={handleConnect}>
+        <Button variant="primary" size="sm" className="w-full text-[10px] uppercase tracking-widest">
           {STRINGS.GOD_MODE.CONNECT}
         </Button>
-
-        {/* Cycle MS Slider */}
-        <div className="space-y-1.5">
-          <div className="flex justify-between items-center">
-            <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Cycle Speed</label>
-            <span className="text-[10px] font-mono text-text-secondary">{cycleMs}ms</span>
-          </div>
-          <input
-            type="range"
-            min="500"
-            max="5000"
-            step="100"
-            value={cycleMs}
-            onChange={(e) => setCycleMs(parseInt(e.target.value))}
-            className="w-full h-1 bg-bg-elevated rounded-lg appearance-none cursor-pointer accent-accent-blue"
-          />
-        </div>
 
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
