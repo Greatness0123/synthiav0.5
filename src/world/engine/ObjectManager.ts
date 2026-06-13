@@ -135,8 +135,4 @@ export class ObjectManager {
   public getObjects(): Map<string, WorldObject> {
     return this.objects;
   }
-
-  public update() {
-    // Placeholder for future event processing
-  }
 }

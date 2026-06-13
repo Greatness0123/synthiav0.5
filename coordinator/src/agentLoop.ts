@@ -3,7 +3,6 @@
  */
 
 import { PayloadBuilder } from './payloadBuilder';
-import { injectionQueue } from './injectionQueue';
 import { InferenceClient } from './inferenceClient';
 import { MemoryManager, MemoryEntry } from './memoryManager';
 import { MotorProgramStore } from './motorProgramStore';
