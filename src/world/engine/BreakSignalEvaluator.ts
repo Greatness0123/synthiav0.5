@@ -10,7 +10,7 @@ export class BreakSignalEvaluator {
     condition: string,
     joints: Map<string, RagdollJoint>,
     balance: BalanceState,
-    _eventQueue: any // Rapier EventQueue
+    eventQueue: any // Rapier EventQueue
   ): boolean {
     // Example condition: "right_foot.contact === true"
     if (condition === 'foot_contact') {

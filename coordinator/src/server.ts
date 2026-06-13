@@ -4,10 +4,10 @@
 
 import Fastify from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
-import { AgentLoop } from './agentLoop';
-import { injectionQueue } from './injectionQueue';
-import { setupSupabasePing } from './supabasePing';
-import { DatasetExporter } from './datasetExporter';
+import { AgentLoop } from './agentLoop.js';
+import { injectionQueue } from './injectionQueue.js';
+import { setupSupabasePing } from './supabasePing.js';
+import { DatasetExporter } from './datasetExporter.js';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -53,7 +53,8 @@ fastify.register(async (fastify) => {
             break;
 
           case 'inject_thought':
-            injectionQueue.enqueue(data.text, agentId);
+            const queue = injectionQueue.enqueue(data.text, agentId);
+            connection.socket.send(JSON.stringify({ type: 'injection_queue_update', data: { queue, agentId } }));
             break;
 
           case 'outcome':

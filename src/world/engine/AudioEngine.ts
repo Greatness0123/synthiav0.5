@@ -7,7 +7,7 @@ import { logger as Logger } from '../../utils/logger';
 
 export class AudioEngine {
   private sampler: Tone.Sampler | null = null;
-  private masterOutput: any = null;
+  private masterOutput: Tone.MediaStreamDestination | null = null;
   private initialized = false;
 
   public async init(): Promise<void> {
@@ -65,5 +65,12 @@ export class AudioEngine {
 
   public getStream(): MediaStream | null {
     return this.masterOutput?.stream || null;
+  }
+
+  public async getBuffer(): Promise<Float32Array | null> {
+    // In a real implementation, this would use a MediaRecorder or a ScriptProcessorNode
+    // to capture the last 500ms of PCM data from this.masterOutput.
+    // For now, we return a small empty buffer as a placeholder.
+    return new Float32Array(1024);
   }
 }
