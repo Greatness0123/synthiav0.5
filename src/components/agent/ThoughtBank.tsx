@@ -12,24 +12,6 @@ import { STRINGS } from '../../constants/strings';
 export const ThoughtBank: React.FC = () => {
   const { thoughts } = useAgentStore();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [displayedThought, setDisplayedThought] = useState('');
-
-  useEffect(() => {
-    if (currentThought.length === 0) {
-      setDisplayedThought('');
-      return;
-    }
-
-    const interval = setInterval(() => {
-      setDisplayedThought(prev => {
-        if (prev.length < currentThought.length) {
-          return currentThought.slice(0, prev.length + 1);
-        }
-        return prev;
-      });
-    }, 15);
-    return () => clearInterval(interval);
-  }, [currentThought]);
 
   useEffect(() => {
     if (scrollRef.current) {

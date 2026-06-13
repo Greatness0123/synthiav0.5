@@ -74,13 +74,9 @@ export class WorldEngine {
       if (!this.isRunning) return;
       this.animationFrameId = requestAnimationFrame(animate);
 
-      // Step physics
-      try {
-        this.physicsEngine.step();
-        if (onStep) onStep();
-      } catch (e) {
-        // Silently handle Rapier recursion issues for now
-      }
+      // Delta time in seconds
+      const dt = (time - this.lastTime) / 1000;
+      this.lastTime = time;
 
       // Cap delta time to avoid physics explosion
       const cappedDt = Math.min(dt, 0.1);

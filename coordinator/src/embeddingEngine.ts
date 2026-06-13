@@ -1,11 +1,12 @@
 /**
  * Singleton for @xenova/transformers to run all-MiniLM-L6-v2 locally.
- * Uses dynamic import for ESM compatibility.
  */
+
+import { pipeline, FeatureExtractionPipeline } from '@xenova/transformers';
 
 export class EmbeddingEngine {
   private static instance: EmbeddingEngine;
-  private pipe: any = null;
+  private pipe: FeatureExtractionPipeline | null = null;
 
   private constructor() {}
 
@@ -19,12 +20,9 @@ export class EmbeddingEngine {
   public async init(): Promise<void> {
     if (this.pipe) return;
 
-    // Dynamic import for ESM-only @xenova/transformers
-    const { pipeline } = await import('@xenova/transformers');
-
     this.pipe = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
       cache_dir: './models',
-    });
+    }) as FeatureExtractionPipeline;
   }
 
   public async embed(text: string): Promise<Float32Array> {
@@ -32,12 +30,12 @@ export class EmbeddingEngine {
       await this.init();
     }
 
-    const output = await this.pipe(text, {
+    const output = await this.pipe!(text, {
       pooling: 'mean',
       normalize: true,
     });
 
-    return new Float32Array(output.data);
+    return output.data as Float32Array;
   }
 }
 
