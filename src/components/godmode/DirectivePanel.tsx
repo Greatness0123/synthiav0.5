@@ -3,6 +3,7 @@
  */
 
 import { useAgentStore } from '../../store/agentStore';
+import { useCoordinator } from '../../world/hooks/useCoordinator';
 import { Toggle } from '../ui/Toggle';
 import { Button } from '../ui/Button';
 import { STRINGS } from '../../constants/strings';
@@ -10,9 +11,21 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 export const DirectivePanel: React.FC = () => {
   const { directiveMode, setDirectiveMode, currentGoal, setCurrentGoal } = useAgentStore();
+  const { sendMessage } = useCoordinator(null);
 
   const handleToggle = (enabled: boolean) => {
-    setDirectiveMode(enabled ? 'training' : 'free_will');
+    const mode = enabled ? 'training' : 'free_will';
+    setDirectiveMode(mode);
+    sendMessage('set_directive', { mode, goal: currentGoal, agentId: 'agent_a' });
+  };
+
+  const handleSetGoal = () => {
+    sendMessage('set_directive', { mode: 'training', goal: currentGoal, agentId: 'agent_a' });
+  };
+
+  const handleClearGoal = () => {
+    setCurrentGoal(null);
+    sendMessage('set_directive', { mode: 'free_will', goal: null, agentId: 'agent_a' });
   };
 
   return (
@@ -43,10 +56,10 @@ export const DirectivePanel: React.FC = () => {
                 className="w-full h-20 p-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary resize-none focus:outline-none focus:ring-1 focus:ring-accent-blue"
               />
               <div className="flex gap-2">
-                <Button variant="primary" size="sm" className="flex-1 text-[10px]" onClick={() => {}}>
+                <Button variant="primary" size="sm" className="flex-1 text-[10px]" onClick={handleSetGoal}>
                   {STRINGS.GOD_MODE.SET_GOAL}
                 </Button>
-                <Button variant="secondary" size="sm" className="flex-1 text-[10px]" onClick={() => setCurrentGoal(null)}>
+                <Button variant="secondary" size="sm" className="flex-1 text-[10px]" onClick={handleClearGoal}>
                   {STRINGS.GOD_MODE.CLEAR_GOAL}
                 </Button>
               </div>
