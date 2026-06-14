@@ -46,7 +46,7 @@ export class PhysicsEngine {
 
   public drainEvents(onContact: (handle1: number, handle2: number, started: boolean) => void): void {
     if (this.eventQueue) {
-      this.eventQueue.drainContactEvents((handle1, handle2, started) => {
+      (this.eventQueue as any).drainContactEvents((handle1: number, handle2: number, started: boolean) => {
         onContact(handle1, handle2, started);
       });
     }

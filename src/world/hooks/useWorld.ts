@@ -71,7 +71,10 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
         Logger.info('useWorld: Starting animation loop...');
         worldEngineRef.current.start(() => {
-          objectManagerRef.current?.update();
+          const eq = physicsEngineRef.current?.getEventQueue();
+          if (eq) {
+            objectManagerRef.current?.update(eq);
+          }
         });
         setIsReady(true);
         Logger.info('useWorld: Initialization complete.');

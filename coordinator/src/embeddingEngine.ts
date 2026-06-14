@@ -2,11 +2,9 @@
  * Singleton for @xenova/transformers to run all-MiniLM-L6-v2 locally.
  */
 
-import { pipeline, FeatureExtractionPipeline } from '@xenova/transformers';
-
 export class EmbeddingEngine {
   private static instance: EmbeddingEngine;
-  private pipe: FeatureExtractionPipeline | null = null;
+  private pipe: any = null;
 
   private constructor() {}
 
@@ -20,9 +18,10 @@ export class EmbeddingEngine {
   public async init(): Promise<void> {
     if (this.pipe) return;
 
+    const { pipeline } = await import('@xenova/transformers');
     this.pipe = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
       cache_dir: './models',
-    }) as FeatureExtractionPipeline;
+    });
   }
 
   public async embed(text: string): Promise<Float32Array> {

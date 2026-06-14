@@ -41,8 +41,9 @@ describe('PayloadBuilder', () => {
 
     expect(payload.agent_id).toBe('agent_a');
     expect(payload.heartbeat).toBe(100);
-    expect(payload.goal).toBe('test goal');
-    expect(payload.memories.length).toBe(2);
+    expect(payload.current_goal).toBe('test goal');
+    expect(payload.relevant_memories.length).toBe(1);
+    expect(payload.recent_working_memories.length).toBe(1);
   });
 });
 
@@ -57,8 +58,8 @@ describe('InjectionQueue', () => {
     queue.enqueue('thought 1', 'agent_a');
     queue.enqueue('thought 2', 'agent_a');
 
-    expect(queue.dequeue('agent_a')).toBe('thought 1');
-    expect(queue.dequeue('agent_a')).toBe('thought 2');
-    expect(queue.dequeue('agent_a')).toBeNull();
+    expect(queue.dequeue('agent_a').item).toBe('thought 1');
+    expect(queue.dequeue('agent_a').item).toBe('thought 2');
+    expect(queue.dequeue('agent_a').item).toBeNull();
   });
 });

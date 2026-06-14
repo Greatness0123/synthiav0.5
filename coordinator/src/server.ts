@@ -4,10 +4,10 @@
 
 import Fastify from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
-import { AgentLoop } from './agentLoop.js';
-import { injectionQueue } from './injectionQueue.js';
-import { setupSupabasePing } from './supabasePing.js';
-import { DatasetExporter } from './datasetExporter.js';
+import { AgentLoop } from './agentLoop';
+import { injectionQueue } from './injectionQueue';
+import { setupSupabasePing } from './supabasePing';
+import { DatasetExporter } from './datasetExporter';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -20,14 +20,16 @@ const agents = new Map<string, AgentLoop>();
 // Default Supabase config (should be updated via WebSocket)
 let supabaseUrl = process.env.SUPABASE_URL || '';
 let supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+let kaggleEndpoint = process.env.KAGGLE_ENDPOINT_URL || '';
 
 if (supabaseUrl && supabaseKey) {
   setupSupabasePing(supabaseUrl, supabaseKey);
 }
 
 fastify.register(async (fastify) => {
-  fastify.get('/ws', { websocket: true }, (connection: any) => {
-    connection.socket.on('message', async (message: Buffer) => {
+  fastify.get('/ws', { websocket: true }, (connection: any, req: any) => {
+    const socket = connection.socket || connection;
+    socket.on('message', async (message: Buffer) => {
       try {
         const { type, data } = JSON.parse(message.toString());
         const { agentId } = data || {};
@@ -38,14 +40,15 @@ fastify.register(async (fastify) => {
 
         switch (type) {
           case 'world_state':
-            if (!agent && supabaseUrl && supabaseKey) {
+            if (!agent) {
               agent = new AgentLoop({
                 agentId,
                 cycleMs: 2000,
-                sendToFrontend: (msg) => connection.socket.send(JSON.stringify(msg)),
+                sendToFrontend: (msg) => socket.send(JSON.stringify(msg)),
                 supabaseUrl,
                 supabaseKey
               });
+              if (kaggleEndpoint) agent.setEndpoint(kaggleEndpoint);
               agent.start();
               agents.set(agentId, agent);
             }
@@ -54,7 +57,7 @@ fastify.register(async (fastify) => {
 
           case 'inject_thought':
             const queue = injectionQueue.enqueue(data.text, agentId);
-            connection.socket.send(JSON.stringify({ type: 'injection_queue_update', data: { queue, agentId } }));
+            socket.send(JSON.stringify({ type: 'injection_queue_update', data: { queue, agentId } }));
             break;
 
           case 'outcome':
@@ -79,11 +82,11 @@ fastify.register(async (fastify) => {
             if (supabaseUrl && supabaseKey) {
               const exporter = new DatasetExporter(supabaseUrl, supabaseKey);
               exporter.export(data, (percent, rows) => {
-                connection.socket.send(JSON.stringify({ type: 'export_progress', data: { percent, rows } }));
+                socket.send(JSON.stringify({ type: 'export_progress', data: { percent, rows } }));
               }).then((result) => {
-                connection.socket.send(JSON.stringify({ type: 'export_complete', data: { ...result, agentId } }));
+                socket.send(JSON.stringify({ type: 'export_complete', data: { ...result, agentId } }));
               }).catch((err) => {
-                connection.socket.send(JSON.stringify({ type: 'error', data: { code: 'EXPORT_FAILED', message: err.message } }));
+                socket.send(JSON.stringify({ type: 'error', data: { code: 'EXPORT_FAILED', message: err.message } }));
               });
             }
             break;
@@ -96,7 +99,7 @@ fastify.register(async (fastify) => {
       }
     });
 
-    connection.socket.on('close', () => {
+    socket.on('close', () => {
       console.log('Client disconnected');
     });
   });

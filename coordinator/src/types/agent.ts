@@ -1,5 +1,3 @@
-// Kept in sync with frontend/src/types — update both if schema changes
-
 /**
  * Types for the agent's internal state, thoughts, memories, and skills.
  */

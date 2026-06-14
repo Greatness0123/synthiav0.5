@@ -1,5 +1,7 @@
 // Kept in sync with frontend/src/types — update both if schema changes
 
+export type ExportFormat = 'LeRobot' | 'JSONL' | 'CSV';
+
 export interface ExportConfig {
   format: 'lerobot' | 'jsonl' | 'csv'
   agentIds: string[]

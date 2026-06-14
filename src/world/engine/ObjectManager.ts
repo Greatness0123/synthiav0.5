@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ObjectPreset, OBJECT_PRESETS } from '../../constants/objectPresets';
-import { logger as Logger } from '../../utils/logger';
 import { AudioEngine } from './AudioEngine';
 
 export interface WorldObject {
@@ -154,8 +153,8 @@ export class ObjectManager {
     return this.objects;
   }
 
-  public update() {
-    this.world.contactPairEvents((handle1, handle2, started) => {
+  public update(eventQueue: RAPIER.EventQueue) {
+    (eventQueue as any).drainContactEvents((handle1: number, handle2: number, started: boolean) => {
       if (!started) return;
 
       const col1 = this.world.getCollider(handle1);

@@ -15,7 +15,7 @@ export const ConnectionPanel: React.FC = () => {
     cycleMs, setCycleMs,
     status, rtt
   } = useConnectionStore();
-  const { sendMessage } = useCoordinator(null);
+  const { sendMessage } = useCoordinator();
 
   const [dbExpanded, setDbExpanded] = useState(false);
 

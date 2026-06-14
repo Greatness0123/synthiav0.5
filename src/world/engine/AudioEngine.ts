@@ -7,14 +7,14 @@ import { logger as Logger } from '../../utils/logger';
 
 export class AudioEngine {
   private sampler: Tone.Sampler | null = null;
-  private masterOutput: Tone.MediaStreamDestination | null = null;
+  private masterOutput: any = null;
   private initialized = false;
 
   public async init(): Promise<void> {
     try {
       await Tone.start();
 
-      this.masterOutput = Tone.getContext().createMediaStreamDestination();
+      this.masterOutput = (Tone.getContext().rawContext as AudioContext).createMediaStreamDestination();
       Tone.getDestination().connect(this.masterOutput);
 
       this.sampler = new Tone.Sampler({

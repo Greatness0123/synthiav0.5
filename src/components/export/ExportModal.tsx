@@ -19,7 +19,7 @@ export const ExportModal: React.FC = () => {
   const [format, setFormat] = useState<ExportFormat>('LeRobot');
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const { sendMessage } = useCoordinator(null);
+  const { sendMessage } = useCoordinator();
   const { status } = useConnectionStore();
 
   useEffect(() => {

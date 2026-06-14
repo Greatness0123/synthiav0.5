@@ -11,7 +11,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 export const DirectivePanel: React.FC = () => {
   const { directiveMode, setDirectiveMode, currentGoal, setCurrentGoal } = useAgentStore();
-  const { sendMessage } = useCoordinator(null);
+  const { sendMessage } = useCoordinator();
 
   const handleToggle = (enabled: boolean) => {
     const mode = enabled ? 'training' : 'free_will';

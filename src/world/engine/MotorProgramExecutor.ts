@@ -53,7 +53,7 @@ export class MotorProgramExecutor {
     const elapsed = Date.now() - this.phaseStartTime;
 
     // Apply joint targets
-    Object.entries(phase.jointTargets).forEach(([name, target]) => {
+    Object.entries(phase.jointTargets).forEach(([name, _target]) => {
       const joint = joints.get(name);
       if (joint) {
         // PDController will use these targets in the next step

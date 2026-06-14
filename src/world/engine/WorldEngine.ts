@@ -93,7 +93,7 @@ export class WorldEngine {
 
       this.renderer.render(this.scene, this.camera);
     };
-    animate();
+    animate(performance.now());
     Logger.info('WorldEngine: Animation loop started');
   }
 

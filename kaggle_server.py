@@ -2,49 +2,70 @@
 # Purpose: This file runs as the SYNTHIA brain server on a Kaggle T4x2 notebook.
 
 # === SECTION 1: SETUP ===
-!pip install -q transformers accelerate bitsandbytes fastapi uvicorn pydantic laion-clap Pillow torch schedule
+# !pip install -q transformers accelerate bitsandbytes fastapi uvicorn pydantic laion-clap Pillow torch schedule
 
 import os
 import io
 import base64
 import time
 import json
-import torch
-import numpy as np
+try:
+    import torch
+except ImportError:
+    torch = None
+try:
+    import numpy as np
+except ImportError:
+    np = None
 import schedule
 import threading
 import uvicorn
 from datetime import datetime
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 from io import BytesIO
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from transformers import Qwen2VLForConditionalGeneration, AutoProcessor, BitsAndBytesConfig, TextIteratorStreamer
+
+# Check for MOCK_MODE
+MOCK_MODE = os.getenv("MOCK_MODE", "false").lower() == "true"
+
+if not MOCK_MODE:
+    from transformers import Qwen2VLForConditionalGeneration, AutoProcessor, BitsAndBytesConfig, TextIteratorStreamer
+    import laion_clap
 
 app = FastAPI()
 
 # === SECTION 2: MODEL LOADING ===
-print("Loading Qwen2.5-VL-7B-Instruct in 4-bit quantization...")
-bnb_config = BitsAndBytesConfig(
-    load_in_4bit=True,
-    bnb_4bit_compute_dtype=torch.bfloat16,
-    bnb_4bit_quant_type="nf4"
-)
+model = None
+processor = None
+clap_model = None
 
-model = Qwen2VLForConditionalGeneration.from_pretrained(
-    "Qwen/Qwen2.5-VL-7B-Instruct",
-    quantization_config=bnb_config,
-    device_map="auto",
-    trust_remote_code=True
-)
-processor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct")
+if not MOCK_MODE:
+    print("Loading Qwen2.5-VL-7B-Instruct in 4-bit quantization...")
+    bnb_config = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_compute_dtype=torch.bfloat16,
+        bnb_4bit_quant_type="nf4"
+    )
 
-print("Loading CLAP model...")
-import laion_clap
-clap_model = laion_clap.CLAP_Module(enable_fusion=False)
-clap_model.load_ckpt() # Downloads default music_audioset_epoch_15_esc_90.14.pt
+    model = Qwen2VLForConditionalGeneration.from_pretrained(
+        "Qwen/Qwen2.5-VL-7B-Instruct",
+        quantization_config=bnb_config,
+        device_map="auto",
+        trust_remote_code=True
+    )
+    processor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct")
+
+    print("Loading CLAP model...")
+    clap_model = laion_clap.CLAP_Module(enable_fusion=False)
+    clap_model.load_ckpt() # Downloads default music_audioset_epoch_15_esc_90.14.pt
+else:
+    print("MOCK_MODE is active. Skipping model loading.")
 
 AUDIO_LABELS = [
     "piano note C", "piano note D", "piano note E", "piano note F",
@@ -66,8 +87,7 @@ class MemoryEntry(BaseModel):
 class InferPayload(BaseModel):
     frame: str                          # base64 JPEG
     audio_pcm: str                      # base64 float32 PCM
-    joints: Dict[str, Dict[str, float]] # joint name -> {x, y, z} (actually usually values, but spec said {x,y,z} or just joint_name: value)
-    # The prompt says "joint_overrides: { joint_name: radians_value }", but the payload "joints" is often current state.
+    joints: Dict[str, Any] # simplified
     upright_preset: Dict[str, Any]
     heartbeat: int
     light_state: str
@@ -137,7 +157,7 @@ def build_prompt(payload: dict) -> list[dict]:
         body_block = (
             "You inhabit a single robotic arm mounted on a fixed base. You cannot move your base. Your workspace is whatever your arm can reach from "
             "this fixed position. You have a base rotation joint, shoulder, elbow, wrist, and finger joints. Precision and repeatability are your primary capabilities. "
-            "Your default state is arm fully retracted and vertical. You do not fall — your base is fixed — but you can overextend and lose control of your end effector."
+            "Your default state is arm fully retracted and vertical. You do not fall — your base is fixed — but you can overextend and forget control of your end effector."
         )
     else: # custom
         body_block = (
@@ -235,6 +255,32 @@ Valid joints for overrides: [{joint_list_str}]
 # === SECTION 4: INFERENCE ENDPOINT ===
 
 def generate_stream(payload: InferPayload):
+    if MOCK_MODE:
+        print("MOCK_MODE: Generating stream...")
+        yield "I see the environment and I am ready to act. ".encode('utf-8')
+        time.sleep(0.1)
+        yield "I will try to maintain my balance. ".encode('utf-8')
+        time.sleep(0.1)
+        yield "---ACTION---\n".encode('utf-8')
+
+        action = {
+            "memory_write": {
+                "memory_id": "auto",
+                "tier": 3,
+                "summary": "Maintaining balance in the current environment.",
+                "skill_mastered": None,
+                "name_this_memory": None
+            },
+            "actions": {
+                "program_sequence": ["stand_upright"],
+                "joint_overrides": {}
+            },
+            "new_motor_program": None,
+            "flag": None
+        }
+        yield json.dumps(action).encode('utf-8')
+        return
+
     # 1. Decode frame
     try:
         image_bytes = base64.b64decode(payload.frame)
@@ -306,6 +352,7 @@ last_payload = {}
 
 @app.post("/infer")
 async def infer(payload: InferPayload):
+    print(f"Inference request received for heartbeat {payload.heartbeat}")
     global last_payload
     last_payload = payload.dict()
     return StreamingResponse(
@@ -318,8 +365,8 @@ async def infer(payload: InferPayload):
 async def health():
     return {
         "status": "ok",
-        "model": "Qwen2.5-VL-7B-Instruct",
-        "device": str(next(model.parameters()).device),
+        "model": "mock" if MOCK_MODE else "Qwen2.5-VL-7B-Instruct",
+        "device": "cpu" if MOCK_MODE else str(next(model.parameters()).device),
         "timestamp": datetime.now().isoformat()
     }
 
@@ -356,19 +403,16 @@ type = http
 local_port = 8000
 custom_domains = synthia-brain.fxtun.dev
 """
-# NOTE FOR USER: Change 'synthia-brain' above to your chosen subdomain.
-# Your endpoint URL will be: https://[your-subdomain].fxtun.dev
-# Register your subdomain at fxtun.dev before running.
 
 def setup_fxtunnel():
     print("Setting up fxTunnel...")
     with open('frpc.ini', 'w') as f:
         f.write(frpc_config)
 
-    os.system("wget -q https://github.com/fatedier/frp/releases/download/v0.51.3/frp_0.51.3_linux_amd64.tar.gz")
-    os.system("tar -xzf frp_0.51.3_linux_amd64.tar.gz")
-    os.system("./frp_0.51.3_linux_amd64/frpc -c frpc.ini > frpc.log 2>&1 &")
-    print("fxTunnel started in background. Check frpc.log for details.")
+    # os.system("wget -q https://github.com/fatedier/frp/releases/download/v0.51.3/frp_0.51.3_linux_amd64.tar.gz")
+    # os.system("tar -xzf frp_0.51.3_linux_amd64.tar.gz")
+    # os.system("./frp_0.51.3_linux_amd64/frpc -c frpc.ini > frpc.log 2>&1 &")
+    print("fxTunnel setup skipped in sandbox.")
 
 def run_server():
     print("Starting Uvicorn server on port 8000...")
@@ -388,9 +432,8 @@ if __name__ == "__main__":
     schedule.every(30).minutes.do(scheduled_save)
 
     print("Server alive and waiting for requests.")
-    print("Connect your coordinator to: https://synthia-brain.fxtun.dev (or your custom subdomain)")
 
     while True:
         schedule.run_pending()
         time.sleep(60)
-        print(f"Server alive — {datetime.now().strftime('%H:%M:%S')}")
+        # print(f"Server alive — {datetime.now().strftime('%H:%M:%S')}")
