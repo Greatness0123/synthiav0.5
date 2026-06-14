@@ -5,21 +5,24 @@
  */
 
 export interface InferPayload {
-  agent_id: string;
+  frame: string;
+  audio_pcm: string;
+  joints: Record<string, any>;
+  upright_preset: Record<string, any>;
   heartbeat: number;
-  visual_context: {
-    description: string;
-    objects: any[];
-  };
-  audio_context: any;
-  proprioception: {
-    joints: any;
-  };
-  goal: string;
-  memories: any[];
-  directive: string;
+  light_state: string;
+  session_id: string;
+  body_type: string;
+  current_goal: string | null;
+  current_rung: number;
+  objects_in_world: any[];
+  relevant_memories: any[];
+  recent_working_memories: any[];
+  known_skills: string[];
   pending_injection: string | null;
-  skills: any[];
+  motor_program_library: string[];
+  directive_mode: string;
+  agent_id: string;
 }
 
 export interface InferResponse {

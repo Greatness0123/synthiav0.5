@@ -2,10 +2,10 @@
  * Assembles InferPayload from world state, memories, and settings.
  */
 
-import { InferPayload } from './types/payload.js';
-import { embeddingEngine } from './embeddingEngine.js';
-import { MemoryManager } from './memoryManager.js';
-import { injectionQueue } from './injectionQueue.js';
+import { InferPayload } from './types/payload';
+import { embeddingEngine } from './embeddingEngine';
+import { MemoryManager } from './memoryManager';
+import { injectionQueue } from './injectionQueue';
 
 export class PayloadBuilder {
   private memoryManager: MemoryManager;
@@ -19,31 +19,29 @@ export class PayloadBuilder {
     const embedding = await embeddingEngine.embed(contextString);
 
     const relevantMemories = await this.memoryManager.retrieveRelevant(embedding, agentId, 5);
-    const recentMemories = await this.memoryManager.retrieveRecent(agentId, 3);
+    const recentWorkingMemories = await this.memoryManager.retrieveRecent(agentId, 3);
 
-    // Combine and deduplicate by id
-    const memoryMap = new Map();
-    [...relevantMemories, ...recentMemories].forEach(m => memoryMap.set(m.id, m));
-    const combinedMemories = Array.from(memoryMap.values());
-
-    const pendingInjection = injectionQueue.dequeue(agentId);
+    const { item: pendingInjection } = injectionQueue.dequeue(agentId);
 
     const payload: InferPayload = {
-      agent_id: agentId,
+      frame: worldState.frame || '',
+      audio_pcm: worldState.audio?.pcm || '',
+      joints: worldState.joints || {},
+      upright_preset: {}, // TODO: fetch from bodyType config
       heartbeat: worldState.heartbeat,
-      visual_context: {
-        description: `Frame ${worldState.frame}. Light is ${worldState.lightState}.`,
-        objects: worldState.objects,
-      },
-      audio_context: worldState.audio,
-      proprioception: {
-        joints: worldState.joints,
-      },
-      goal: worldState.goal || directives.goal,
-      memories: combinedMemories,
-      directive: directives.mode,
+      light_state: worldState.lightState || 'day',
+      session_id: worldState.sessionId || 'session_default',
+      body_type: worldState.bodyType || 'humanoid',
+      current_goal: worldState.goal || directives.goal,
+      current_rung: worldState.currentRung || 0,
+      objects_in_world: worldState.objects || [],
+      relevant_memories: relevantMemories,
+      recent_working_memories: recentWorkingMemories,
+      known_skills: [],
       pending_injection: pendingInjection,
-      skills: [], // To be populated from skillStore if needed
+      motor_program_library: [],
+      directive_mode: directives.mode,
+      agent_id: agentId,
     };
 
     return payload;

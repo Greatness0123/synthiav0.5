@@ -3,7 +3,7 @@
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { embeddingEngine } from './embeddingEngine.js';
+import { embeddingEngine } from './embeddingEngine';
 
 export interface MemoryEntry {
   memory_id: string;
@@ -26,15 +26,26 @@ export interface MemoryEntry {
 }
 
 export class MemoryManager {
-  private supabase: SupabaseClient;
+  private supabase: SupabaseClient | null = null;
+  private mockStore: any[] = [];
 
   constructor(supabaseUrl: string, supabaseKey: string) {
-    this.supabase = createClient(supabaseUrl, supabaseKey);
+    if (supabaseUrl && supabaseKey) {
+      this.supabase = createClient(supabaseUrl, supabaseKey);
+    } else {
+      console.warn('Supabase not configured — using in-memory mock store. Memories will not persist.');
+    }
   }
 
   async write(entry: MemoryEntry, agentId: string): Promise<void> {
     try {
       const embedding = await embeddingEngine.embed(entry.thought);
+
+      if (!this.supabase) {
+        this.mockStore.push({ ...entry, agent_id: agentId, embedding: Array.from(embedding) });
+        console.log('Memory written to mock store:', entry.memory_id);
+        return;
+      }
 
       const { data, error } = await this.supabase
         .from('memories')
@@ -64,7 +75,7 @@ export class MemoryManager {
       if (error) throw error;
 
       if (entry.frame_buffer) {
-        this.uploadFrame(data.id, entry.frame_buffer, agentId, entry.session_id, entry.heartbeat);
+        this.uploadFrame(data!.id, entry.frame_buffer, agentId, entry.session_id, entry.heartbeat);
       }
     } catch (err) {
       console.error('Error writing memory:', err);
@@ -72,6 +83,7 @@ export class MemoryManager {
   }
 
   private async uploadFrame(memoryId: string, buffer: Buffer, agentId: string, sessionId: string, heartbeat: number) {
+    if (!this.supabase) return;
     try {
       const path = `${agentId}/${sessionId}/hb_${heartbeat}.jpg`;
       const { error: uploadError } = await this.supabase.storage
@@ -96,6 +108,13 @@ export class MemoryManager {
   }
 
   async retrieveRelevant(embedding: Float32Array, agentId: string, limit: number = 5): Promise<any[]> {
+    if (!this.supabase) {
+      // Mock simple keyword matching for relevant memories
+      return this.mockStore
+        .filter(m => m.agent_id === agentId)
+        .slice(-limit);
+    }
+
     const { data, error } = await this.supabase.rpc('match_memories', {
       query_embedding: Array.from(embedding),
       match_agent_id: agentId,
@@ -110,6 +129,13 @@ export class MemoryManager {
   }
 
   async retrieveRecent(agentId: string, limit: number = 3): Promise<any[]> {
+    if (!this.supabase) {
+      return this.mockStore
+        .filter(m => m.agent_id === agentId)
+        .sort((a, b) => b.heartbeat - a.heartbeat)
+        .slice(0, limit);
+    }
+
     const { data, error } = await this.supabase
       .from('memories')
       .select('id, memory_id, heartbeat, tier, visual_description, audio_state, thought, action_taken, outcome, reward_signal, goal_at_time, light_state')
@@ -125,6 +151,7 @@ export class MemoryManager {
   }
 
   async pruneOld(): Promise<void> {
+    if (!this.supabase) return;
     try {
       // Get session list ordered by start time
       const { data: sessions, error: sessionError } = await this.supabase

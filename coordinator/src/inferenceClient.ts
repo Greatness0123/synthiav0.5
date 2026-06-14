@@ -3,7 +3,7 @@
  */
 
 import fetch from 'node-fetch';
-import { InferPayload } from './types/payload.js';
+import { InferPayload } from './types/payload';
 import { AbortController } from 'node-abort-controller';
 
 export interface InferenceResult {

@@ -9,7 +9,8 @@
     "lint": "eslint src --ext .ts,.tsx",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "coordinator": "cd ../coordinator && npm run dev"
+    "coordinator": "cd coordinator && npm run dev",
+    "sync-types": "node scripts/sync-types.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.19.3",
@@ -18,13 +19,13 @@
     "@phosphor-icons/react": "^2.1.10",
     "clsx": "^2.1.1",
     "framer-motion": "^12.40.0",
-    "geist": "^1.7.2",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
     "three": "^0.184.0",
     "tone": "^15.1.22",
+    "ws": "^8.21.0",
     "zustand": "^5.0.14"
   },
   "devDependencies": {

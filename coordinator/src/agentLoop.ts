@@ -2,12 +2,12 @@
  * Main cycle loop per agent.
  */
 
-import { PayloadBuilder } from './payloadBuilder.js';
-import { injectionQueue } from './injectionQueue.js';
-import { InferenceClient } from './inferenceClient.js';
-import { MemoryManager, MemoryEntry } from './memoryManager.js';
-import { MotorProgramStore } from './motorProgramStore.js';
-import { ReconnectionManager } from './reconnectionManager.js';
+import { PayloadBuilder } from './payloadBuilder';
+import { injectionQueue } from './injectionQueue';
+import { InferenceClient } from './inferenceClient';
+import { MemoryManager, MemoryEntry } from './memoryManager';
+import { MotorProgramStore } from './motorProgramStore';
+import { ReconnectionManager } from './reconnectionManager';
 
 interface AgentLoopConfig {
   agentId: string;
@@ -81,6 +81,7 @@ export class AgentLoop {
   }
 
   private async cycle() {
+    console.log(`AgentLoop: Cycle triggered. isProcessing=${this.isProcessing}, hasWorldState=${!!this.lastWorldState}`);
     if (this.isProcessing || !this.lastWorldState) return;
 
     // Check for injection
@@ -98,6 +99,7 @@ export class AgentLoop {
       let retries = 0;
       let actionData: any = null;
 
+      console.log('AgentLoop: Sending inference request...');
       while (retries < 3) {
         try {
           result = await this.inferenceClient.infer(payload, (token) => {
@@ -121,8 +123,12 @@ export class AgentLoop {
             }
           });
 
+          console.log('AgentLoop: Inference result received. Parsing action...');
           actionData = this.parseAndValidateAction(result.actionJson);
-          if (actionData) break;
+          if (actionData) {
+            console.log('AgentLoop: Action parsed successfully');
+            break;
+          }
 
           retries++;
           // If invalid, we could modify payload to ask for correction,
