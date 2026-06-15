@@ -9,7 +9,8 @@ export class PhysicsEngine {
   private world: RAPIER.World | null = null;
   private eventQueue: RAPIER.EventQueue | null = null;
   private initialized = false;
-  private isReady = false;
+  public isReady = false;
+  private isStepping = false;
 
   public async init(): Promise<void> {
     try {
@@ -26,8 +27,14 @@ export class PhysicsEngine {
   }
 
   public step(): void {
-    if (!this.initialized || !this.isReady || !this.world || !this.eventQueue) return;
-    this.world.step(this.eventQueue);
+    if (!this.initialized || !this.isReady || !this.world || !this.eventQueue || this.isStepping) return;
+
+    this.isStepping = true;
+    try {
+      this.world.step(this.eventQueue);
+    } finally {
+      this.isStepping = false;
+    }
   }
 
   public setReady(ready: boolean): void {

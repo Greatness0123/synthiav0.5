@@ -84,8 +84,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
             // Drain events safely
             try {
               objectManagerRef.current?.update(eq);
-            } catch (e) {
+            } catch (error) {
               // Ignore Rapier recursion errors in the loop to prevent console flooding
+              Logger.debug('ObjectManager update error', error);
             }
           }
 
@@ -99,8 +100,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
                 const pos = new THREE.Vector3(pelvis.position[0], pelvis.position[1], pelvis.position[2]);
                 worldEngineRef.current?.getCameraManager().update(undefined, pos);
               }
-            } catch (e) {
+            } catch (error) {
               // Safety
+              Logger.debug('Ragdoll joint state capture error', error);
             }
           }
         });
@@ -136,7 +138,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     const build = async () => {
       const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
       if (config) {
-        await ragdollBuilderRef.current?.buildAsync(
+        await ragdollBuilderRef.current?.build(
           config,
           new THREE.Vector3(worldStore.spawnPoint.x, worldStore.spawnPoint.y, worldStore.spawnPoint.z),
           worldStore.simplifiedSkeleton

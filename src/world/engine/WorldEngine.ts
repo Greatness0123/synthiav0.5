@@ -76,8 +76,10 @@ export class WorldEngine {
       this.animationFrameId = requestAnimationFrame(animate);
 
       // Step physics
-      this.physicsEngine.step();
-      if (onStep) onStep();
+      if (this.physicsEngine.isReady) {
+        this.physicsEngine.step();
+        if (onStep) onStep();
+      }
 
       // Update camera
       this.cameraManager.update();

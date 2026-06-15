@@ -71,15 +71,15 @@ const humanoidJoints: JointConfig[] = [
 
   // Spine
   createJoint('lumbar_1', 'pelvis', 3),
-  createJoint('lumbar_2', 'lumbar_1', 3),
-  createJoint('lumbar_3', 'lumbar_2', 3),
+  createJoint('spine', 'lumbar_1', 3),
+  createJoint('lumbar_3', 'spine', 3),
   createJoint('thoracic_1', 'lumbar_3', 3),
-  createJoint('thoracic_2', 'thoracic_1', 3),
-  createJoint('thoracic_3', 'thoracic_2', 3),
+  createJoint('chest', 'thoracic_1', 3),
+  createJoint('thoracic_3', 'chest', 3),
   createJoint('thoracic_4', 'thoracic_3', 3),
   createJoint('cervical_1', 'thoracic_4', 3),
-  createJoint('cervical_2', 'cervical_1', 3),
-  createJoint('head', 'cervical_2', 3),
+  createJoint('neck', 'cervical_1', 3),
+  createJoint('head', 'neck', 3),
 ];
 
 // Add Arms and Legs
