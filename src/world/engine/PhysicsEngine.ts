@@ -69,5 +69,9 @@ export class PhysicsEngine {
   public cleanup(): void {
     this.world?.free();
     this.eventQueue?.free();
+    this.world = null;
+    this.eventQueue = null;
+    this.initialized = false;
+    this.isReady = false;
   }
 }

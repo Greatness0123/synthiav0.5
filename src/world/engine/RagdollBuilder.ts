@@ -22,6 +22,7 @@ export class RagdollBuilder {
   private world: RAPIER.World;
   private scene: THREE.Scene;
   private joints: Map<string, RagdollJoint> = new Map();
+  private currentBuildId: number = 0;
 
   constructor(physicsEngine: PhysicsEngine, scene: THREE.Scene) {
     this.physicsEngine = physicsEngine;
@@ -34,8 +35,10 @@ export class RagdollBuilder {
     spawnPoint: THREE.Vector3,
     simplified: boolean = false
   ): Promise<Map<string, RagdollJoint>> {
-    this.cleanup();
+    const buildId = ++this.currentBuildId;
     this.physicsEngine.setReady(false);
+    this.cleanup();
+
     const joints = new Map<string, RagdollJoint>();
 
     let jointConfigs = config.joints;
@@ -71,6 +74,9 @@ export class RagdollBuilder {
     });
 
     for (let i = 0; i < sortedConfigs.length; i++) {
+      // If a new build has started, abort this one
+      if (buildId !== this.currentBuildId) return joints;
+
       const jointConfig = sortedConfigs[i];
       try {
         const joint = this.createJoint(jointConfig, joints, spawnPoint);
@@ -85,8 +91,10 @@ export class RagdollBuilder {
       }
     }
 
-    this.joints = joints;
-    this.physicsEngine.setReady(true);
+    if (buildId === this.currentBuildId) {
+      this.joints = joints;
+      this.physicsEngine.setReady(true);
+    }
     return joints;
   }
 
@@ -135,8 +143,21 @@ export class RagdollBuilder {
   public cleanup(): void {
     this.joints.forEach((joint) => {
       this.scene.remove(joint.mesh);
-      if (joint.boneMesh) this.scene.remove(joint.boneMesh);
-      this.world.removeRigidBody(joint.rigidBody);
+      joint.mesh.geometry.dispose();
+      (joint.mesh.material as THREE.Material).dispose();
+
+      if (joint.boneMesh) {
+        this.scene.remove(joint.boneMesh);
+        joint.boneMesh.geometry.dispose();
+        (joint.boneMesh.material as THREE.Material).dispose();
+      }
+
+      try {
+        this.world.removeRigidBody(joint.rigidBody);
+      } catch (error) {
+        // Body might already be gone or world invalidated
+        Logger.debug('Failed to remove rigid body during cleanup', error);
+      }
     });
     this.joints.clear();
   }
