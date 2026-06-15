@@ -29,7 +29,7 @@ export class RagdollBuilder {
     this.scene = scene;
   }
 
-  public async buildAsync(
+  public async build(
     config: BodyTypeConfig,
     spawnPoint: THREE.Vector3,
     simplified: boolean = false
@@ -42,7 +42,7 @@ export class RagdollBuilder {
 
     if (simplified && config.id === 'humanoid') {
       const simplifiedJointNames = [
-        'root', 'pelvis', 'thoracic_2', 'head',
+        'pelvis', 'spine', 'chest', 'neck', 'head',
         'left_shoulder', 'left_elbow', 'left_wrist',
         'right_shoulder', 'right_elbow', 'right_wrist',
         'left_hip', 'left_knee', 'left_ankle',
@@ -79,8 +79,8 @@ export class RagdollBuilder {
         Logger.error(`RagdollBuilder: Failed to create joint ${jointConfig.name}`, error);
       }
 
-      // yield to browser every 5 joints
-      if (i % 5 === 0) {
+      // yield to browser every 3 joints
+      if (i % 3 === 0) {
         await new Promise(r => setTimeout(r, 0));
       }
     }
@@ -111,8 +111,8 @@ export class RagdollBuilder {
     });
   }
 
-  public getJointState(): Record<string, any> {
-    const state: Record<string, any> = {};
+  public getJointState(): Record<string, { position: [number, number, number], rotation: [number, number, number, number] }> {
+    const state: Record<string, { position: [number, number, number], rotation: [number, number, number, number] }> = {};
     this.joints.forEach((joint, name) => {
       const pos = joint.rigidBody.translation();
       const rot = joint.rigidBody.rotation();

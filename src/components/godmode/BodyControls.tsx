@@ -51,12 +51,12 @@ export const BodyControls: React.FC = () => {
         </div>
 
         <div className="flex items-center justify-between py-1">
-          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Simplified Skeleton</label>
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Full Skeleton (Experimental)</label>
           <button
             onClick={() => setSimplifiedSkeleton(!simplifiedSkeleton)}
-            className={`w-8 h-4 rounded-full transition-colors relative ${simplifiedSkeleton ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
+            className={`w-8 h-4 rounded-full transition-colors relative ${!simplifiedSkeleton ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
           >
-            <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${simplifiedSkeleton ? 'left-4.5' : 'left-0.5'}`} />
+            <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${!simplifiedSkeleton ? 'left-4.5' : 'left-0.5'}`} />
           </button>
         </div>
 
