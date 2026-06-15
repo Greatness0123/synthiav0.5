@@ -10,6 +10,7 @@ interface ConnectionState {
   supabaseUrl: string;
   supabaseKey: string;
   status: 'disconnected' | 'connecting' | 'connected' | 'error';
+  inferenceEndpoint: string;
   rtt: number;
   inferenceTime: number;
   frameSize: number;
@@ -27,7 +28,8 @@ interface ConnectionState {
 export const useConnectionStore = create<ConnectionState>()(
   persist(
     (set) => ({
-      endpoint: 'ws://localhost:3001',
+      endpoint: 'ws://localhost:3001/ws',
+      inferenceEndpoint: 'http://localhost:8000/infer',
       supabaseUrl: '',
       supabaseKey: '',
       status: 'disconnected',
@@ -44,9 +46,10 @@ export const useConnectionStore = create<ConnectionState>()(
       setMetrics: (metrics) => set((state) => ({ ...state, ...metrics })),
     }),
     {
-      name: 'synthia-connection-storage',
+      name: 'synthia_connection_config',
       partialize: (state) => ({
         endpoint: state.endpoint,
+        inferenceEndpoint: state.inferenceEndpoint,
         supabaseUrl: state.supabaseUrl,
         supabaseKey: state.supabaseKey,
         cycleMs: state.cycleMs,

@@ -11,10 +11,15 @@ export class AudioEngine {
   private initialized = false;
 
   public async init(): Promise<void> {
-    try {
-      // Don't await Tone.start() here as it requires user gesture.
-      // We will assume it is started by a user gesture handler in App.tsx.
+    // Basic init that doesn't create nodes requiring user gesture if possible,
+    // but Tone.Sampler and MediaStreamDestination usually do.
+    // We'll move the heavy lifting to initialize() called on first interaction.
+  }
 
+  public async initialize(): Promise<void> {
+    if (this.initialized) return;
+
+    try {
       this.masterOutput = (Tone.getContext().rawContext as AudioContext).createMediaStreamDestination();
       Tone.getDestination().connect(this.masterOutput);
 

@@ -21,6 +21,7 @@ interface AgentState {
   hasRehydrated: boolean;
   masteredSkills: string[];
   injectionQueue: string[];
+  injectionQueueCount: number;
 
   // Actions
   addThought: (thought: Thought) => void;
@@ -36,11 +37,14 @@ interface AgentState {
   setHasRehydrated: (val: boolean) => void;
   addMasteredSkill: (skill: string) => void;
   setInjectionQueue: (queue: string[]) => void;
+  setInjectionQueueCount: (count: number) => void;
+  incrementInjectionQueueCount: () => void;
+  decrementInjectionQueueCount: () => void;
   setRung: (rung: number) => void;
   incrementHeartbeat: () => void;
 }
 
-export const useAgentStore = create<AgentState>((set) => ({
+export const useAgentStore = create<AgentState>((set, get) => ({
   thoughts: [],
   memories: [],
   skills: [],
@@ -56,6 +60,7 @@ export const useAgentStore = create<AgentState>((set) => ({
   hasRehydrated: false,
   masteredSkills: [],
   injectionQueue: [],
+  injectionQueueCount: 0,
 
   addThought: (thought) => set((state) => ({ thoughts: [...state.thoughts, thought] })),
   addMemory: (memory) => set((state) => ({ memories: [...state.memories, memory] })),
@@ -70,6 +75,9 @@ export const useAgentStore = create<AgentState>((set) => ({
   setHasRehydrated: (hasRehydrated) => set({ hasRehydrated }),
   addMasteredSkill: (skill) => set((state) => ({ masteredSkills: [...state.masteredSkills, skill] })),
   setInjectionQueue: (injectionQueue) => set({ injectionQueue }),
+  setInjectionQueueCount: (injectionQueueCount) => set({ injectionQueueCount }),
+  incrementInjectionQueueCount: () => set((state) => ({ injectionQueueCount: state.injectionQueueCount + 1 })),
+  decrementInjectionQueueCount: () => set({ injectionQueueCount: Math.max(0, get().injectionQueueCount - 1) }),
   setRung: (currentRung) => set({ currentRung }),
   incrementHeartbeat: () => set((state) => ({ heartbeat: state.heartbeat + 1 })),
 }));

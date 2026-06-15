@@ -40,6 +40,29 @@
 - **`src/tests/coordinator.test.ts`** — Updated tests to match the new `InjectionQueue.dequeue` return signature.
 - **`tsconfig.json`** — Verified configuration for `ts-node` compatibility.
 
+## Functionality Wiring Pass
+
+- **`ExportModal.tsx`** — Fully implemented format selection, scope selection (All, Date Range, Session Picker, Heartbeat Range), filter options, and dynamic row/size estimation. Integrated with real `export_progress` and `export_complete` WebSocket messages.
+- **`ObjectSpawner.tsx`** & **`ObjectManager.ts`** — Wired spawner tabs to filter presets and implemented `handleSpawn` via a window event bus to `WorldViewport`.
+- **`PhysicsControls.tsx`** — Wired gravity and friction sliders to update `PhysicsEngine` immediately.
+- **`PhysicsEngine.ts`** — Added `setGlobalFriction` to update all existing rigid bodies in the Rapier world.
+- **`BodyControls.tsx`** — Added "SET SPAWN HERE" and "RESET POSE" buttons wired to the engine.
+- **`RagdollBuilder.ts`** — Implemented `setBodyMode` to toggle between static (Fixed) and dynamic (Dynamic) rigid bodies.
+- **`DirectivePanel.tsx`** — Fully wired training mode toggle, goal definition input, and goal establishment WebSocket messages.
+- **`ConnectionPanel.tsx`** — Wired "CONNECT" button and editable fields for endpoint, Supabase, and cycle speed.
+- **`MemoryViewer.tsx`** — Wired to display real memory history from `agentStore`, with tier filtering, reward badges, and AI-named detection (non-UUID logic).
+- **`InjectionInput.tsx`** & **`agentStore.ts`** — Implemented injection queue tracking with a visual "queued" badge updated via coordinator `injection_consumed` messages.
+- **`WorldViewport.tsx`** & **`WorldEngine.ts`** — Implemented full viewport replacement for `MODEL` camera mode, rendering the head-camera target fullscreen with a distinctive border.
+- **`StatusBar.tsx`** — Wired all metrics (RTT, FPS, Heartbeat, Frame Size, Light) to update in real-time from live data.
+- **`useWorld.ts`** — Implemented frame size calculation and event listeners for UI-to-Engine cross-component communication.
+
+## Core Reliability Pass
+
+- **`CoordinatorContext.tsx`** — Implemented `normalizeWebSocketUrl` and fixed connection path to `/ws` to match Fastify route. Fixed file download trigger on export completion.
+- **`connectionStore.ts`** — Updated default endpoint to `ws://localhost:3001/ws` and fixed persistence key to `synthia_connection_config`.
+- **`ObjectManager.ts` & `PhysicsEngine.ts`** — Fixed Rapier crash by updating `drainContactEvents` to `drainCollisionEvents` for compatibility with v0.19.3.
+- **`App.tsx` & `AudioEngine.ts`** — Resolved AudioContext blocking by moving Tone.js and Sampler initialization to a post-user-interaction lazy load pattern.
+
 ## Needs User Input
 
 - `.env` files for frontend and coordinator are missing. Created `.env.example` in both locations. User must provide: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `KAGGLE_ENDPOINT_URL`.

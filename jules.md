@@ -24,3 +24,6 @@
 
 ## Status Update — Phase 5 COMPLETE
 The full AI-in-the-loop system is now operational. All components (Physics, World, Coordinator, and Inference) are integrated. The agent can perceive the world, think via the Kaggle VLM, and act on the ragdoll body.
+
+## Status Update — Functionality Wiring & Reliability Pass
+Completed a systematic pass across the entire application to ensure 100% interactive functionality. Wired all static UI elements (Export, Spawner, God Mode, Memory Viewer, Injection) to real backend logic and the Rapier physics engine. Fixed critical WebSocket connectivity, Rapier API mismatches (v0.19.3), and browser AudioContext blocking issues to ensure a production-ready simulation environment.
