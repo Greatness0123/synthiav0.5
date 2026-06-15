@@ -11,8 +11,27 @@ import { InjectionInput } from './components/agent/InjectionInput';
 import { MemoryViewer } from './components/agent/MemoryViewer';
 import { GodModePanel } from './components/godmode/GodModePanel';
 import { ExportModal } from './components/export/ExportModal';
+import { useEffect } from 'react';
+import * as Tone from 'tone';
 
 function App() {
+  useEffect(() => {
+    const resumeAudio = async () => {
+      if (Tone.getContext().state !== 'running') {
+        await Tone.start();
+        console.log('AudioContext resumed');
+      }
+      document.removeEventListener('click', resumeAudio);
+      document.removeEventListener('keydown', resumeAudio);
+    };
+    document.addEventListener('click', resumeAudio);
+    document.addEventListener('keydown', resumeAudio);
+    return () => {
+      document.removeEventListener('click', resumeAudio);
+      document.removeEventListener('keydown', resumeAudio);
+    };
+  }, []);
+
   return (
     <AppShell
       godModePanel={<GodModePanel />}

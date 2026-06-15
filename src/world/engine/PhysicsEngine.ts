@@ -9,11 +9,14 @@ export class PhysicsEngine {
   private world: RAPIER.World | null = null;
   private eventQueue: RAPIER.EventQueue | null = null;
   private initialized = false;
+  private isReady = false;
 
   public async init(): Promise<void> {
     try {
       await RAPIER.init();
       this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+      this.world.numSolverIterations = 2;
+      this.world.numAdditionalFrictionIterations = 1;
       this.eventQueue = new RAPIER.EventQueue(true);
       this.initialized = true;
       Logger.info('PhysicsEngine: Rapier initialized');
@@ -24,8 +27,13 @@ export class PhysicsEngine {
   }
 
   public step(): void {
-    if (!this.initialized || !this.world || !this.eventQueue) return;
+    if (!this.initialized || !this.isReady || !this.world || !this.eventQueue) return;
     this.world.step(this.eventQueue);
+  }
+
+  public setReady(ready: boolean): void {
+    this.isReady = ready;
+    Logger.info(`PhysicsEngine: Ready state set to ${ready}`);
   }
 
   public setGravity(y: number): void {

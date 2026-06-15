@@ -8,9 +8,11 @@ import { PhysicsEngine } from '../engine/PhysicsEngine';
 import { AudioEngine } from '../engine/AudioEngine';
 import { ObjectManager } from '../engine/ObjectManager';
 import { RagdollBuilder } from '../engine/RagdollBuilder';
+import { BODY_TYPE_CONFIGS } from '../../constants/bodyTypes';
 import { useWorldStore } from '../../store/worldStore';
 import { useAgentStore } from '../../store/agentStore';
 import { synthiaToast } from '../../components/ui/Toast';
+import { debouncedToast } from '../../utils/toastUtils';
 import { STRINGS } from '../../constants/strings';
 import { logger as Logger } from '../../utils/logger';
 import * as THREE from 'three';
@@ -65,7 +67,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         });
 
         ragdollBuilderRef.current = new RagdollBuilder(
-          physicsEngineRef.current.getWorld(),
+          physicsEngineRef.current,
           worldEngineRef.current.getScene()
         );
 
@@ -80,7 +82,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         Logger.info('useWorld: Initialization complete.');
       } catch (error) {
         Logger.error('useWorld: Initialization failed', error);
-        synthiaToast.error(STRINGS.TOASTS.RAPIER_LOAD_FAIL);
+        debouncedToast('physics-init-fail', () => {
+          synthiaToast.error(STRINGS.TOASTS.RAPIER_LOAD_FAIL);
+        });
       }
     };
 
@@ -98,6 +102,24 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       physicsEngineRef.current.setGravity(worldStore.gravity);
     }
   }, [worldStore.gravity]);
+
+  // Handle Ragdoll Building/Rebuilding
+  useEffect(() => {
+    if (!isReady || !ragdollBuilderRef.current) return;
+
+    const build = async () => {
+      const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
+      if (config) {
+        await ragdollBuilderRef.current?.buildAsync(
+          config,
+          new THREE.Vector3(worldStore.spawnPoint.x, worldStore.spawnPoint.y, worldStore.spawnPoint.z),
+          worldStore.simplifiedSkeleton
+        );
+      }
+    };
+
+    build();
+  }, [isReady, worldStore.bodyType, worldStore.simplifiedSkeleton, worldStore.spawnPoint]);
 
   // Day/Night Cycle
   useEffect(() => {

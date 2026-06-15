@@ -27,7 +27,7 @@ interface ConnectionState {
 export const useConnectionStore = create<ConnectionState>()(
   persist(
     (set) => ({
-      endpoint: '',
+      endpoint: 'ws://localhost:3001',
       supabaseUrl: '',
       supabaseKey: '',
       status: 'disconnected',
