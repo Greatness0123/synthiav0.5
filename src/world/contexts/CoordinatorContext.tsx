@@ -5,6 +5,7 @@
 import React, { createContext, useContext, useEffect, useRef, useCallback } from 'react';
 import { useConnectionStore } from '../../store/connectionStore';
 import { useAgentStore } from '../../store/agentStore';
+import { useUIStore } from '../../store/uiStore';
 import { SKILL_RUNGS } from '../../constants/progressionLadder';
 import { synthiaToast } from '../../components/ui/Toast';
 import { logger as Logger } from '../../utils/logger';
@@ -21,6 +22,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const socketRef = useRef<WebSocket | null>(null);
   const ragdollRef = useRef<RagdollBuilder | null>(null);
   const { endpoint, setStatus, setMetrics } = useConnectionStore();
+  const { setExportProgress } = useUIStore();
   const {
     appendThoughtToken,
     setCurrentThought,
@@ -31,6 +33,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     incrementHeartbeat,
     currentRung,
     setInjectionQueue,
+    decrementInjectionQueueCount,
     setRung
   } = useAgentStore();
 
@@ -118,6 +121,23 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
           case 'injection_queue_update':
             setInjectionQueue(data.queue);
             break;
+
+          case 'injection_consumed':
+            decrementInjectionQueueCount();
+            break;
+
+          case 'export_progress':
+            setExportProgress(data.percent);
+            break;
+
+          case 'export_complete': {
+            setExportProgress(100);
+            synthiaToast.success(`Export complete: ${data.filename}`);
+            // Logic to trigger real download via the result.filename
+            const downloadUrl = `${endpoint.replace('ws://', 'http://').replace('wss://', 'https://').split('/ws')[0]}/exports/${data.filename}`;
+            window.open(downloadUrl, '_blank');
+            break;
+          }
 
           case 'error':
             synthiaToast.error(data.message);
