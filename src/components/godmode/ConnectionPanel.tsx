@@ -11,6 +11,7 @@ import { CaretDown, CaretUp, Circle } from '@phosphor-icons/react';
 export const ConnectionPanel: React.FC = () => {
   const {
     endpoint, setEndpoint,
+    inferenceEndpoint,
     supabaseUrl, supabaseKey, setSupabaseConfig,
     cycleMs, setCycleMs,
     status, rtt
@@ -47,6 +48,16 @@ export const ConnectionPanel: React.FC = () => {
             type="text"
             value={endpoint}
             onChange={(e) => setEndpoint(e.target.value)}
+            className="w-full h-8 px-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-accent-blue"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Inference Endpoint</label>
+          <input
+            type="text"
+            value={inferenceEndpoint}
+            onChange={(e) => useConnectionStore.getState().setMetrics({ inferenceEndpoint: e.target.value } as any)}
             className="w-full h-8 px-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-accent-blue"
           />
         </div>

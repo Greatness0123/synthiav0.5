@@ -18,6 +18,13 @@ interface CoordinatorContextType {
 
 const CoordinatorContext = createContext<CoordinatorContextType | null>(null);
 
+function normalizeWebSocketUrl(url: string): string {
+  if (url.startsWith('wss://') || url.startsWith('ws://')) return url;
+  if (url.startsWith('https://')) return url.replace('https://', 'wss://');
+  if (url.startsWith('http://')) return url.replace('http://', 'ws://');
+  return `ws://${url}`;
+}
+
 export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const socketRef = useRef<WebSocket | null>(null);
   const ragdollRef = useRef<RagdollBuilder | null>(null);
@@ -50,10 +57,11 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
   useEffect(() => {
     if (!endpoint) return;
 
-    Logger.info(`Connecting to coordinator at ${endpoint}`);
+    const normalizedUrl = normalizeWebSocketUrl(endpoint);
+    Logger.info(`Connecting to coordinator at ${normalizedUrl}`);
     setStatus('connecting');
 
-    const socket = new WebSocket(endpoint);
+    const socket = new WebSocket(normalizedUrl);
     socketRef.current = socket;
 
     socket.onopen = () => {

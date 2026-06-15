@@ -4,11 +4,13 @@
 
 import * as THREE from 'three';
 import { PhysicsEngine } from './PhysicsEngine';
+import { CameraManager } from './CameraManager';
 import { logger as Logger } from '../../utils/logger';
 
 export class WorldEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private cameraManager: CameraManager;
   private renderer: THREE.WebGLRenderer;
   private physicsEngine: PhysicsEngine;
   private animationFrameId: number | null = null;
@@ -36,6 +38,8 @@ export class WorldEngine {
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.container.appendChild(this.renderer.domElement);
+
+    this.cameraManager = new CameraManager(this.renderer, this.renderer.domElement);
 
     this.setupLights();
     this.setupEnvironment();
@@ -75,7 +79,9 @@ export class WorldEngine {
       this.physicsEngine.step();
       if (onStep) onStep();
 
-      // TODO: Update Three.js objects from physics state
+      // Update camera
+      this.cameraManager.update();
+      this.cameraManager.renderHeadCamera(this.scene);
 
       // Update particles
       if (this.particles && time > this.particleTargetTime) {
@@ -111,7 +117,11 @@ export class WorldEngine {
   }
 
   public getCamera(): THREE.PerspectiveCamera {
-    return this.camera;
+    return this.cameraManager.getMainCamera();
+  }
+
+  public getCameraManager(): CameraManager {
+    return this.cameraManager;
   }
 
   public getRenderer(): THREE.WebGLRenderer {

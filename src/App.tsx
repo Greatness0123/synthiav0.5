@@ -17,19 +17,14 @@ import * as Tone from 'tone';
 function App() {
   useEffect(() => {
     const resumeAudio = async () => {
-      if (Tone.getContext().state !== 'running') {
-        await Tone.start();
-        console.log('AudioContext resumed');
+      await Tone.start();
+      if ((window as any)._synthia_audio_engine) {
+        await (window as any)._synthia_audio_engine.initialize();
       }
       document.removeEventListener('click', resumeAudio);
-      document.removeEventListener('keydown', resumeAudio);
     };
     document.addEventListener('click', resumeAudio);
-    document.addEventListener('keydown', resumeAudio);
-    return () => {
-      document.removeEventListener('click', resumeAudio);
-      document.removeEventListener('keydown', resumeAudio);
-    };
+    return () => document.removeEventListener('click', resumeAudio);
   }, []);
 
   return (

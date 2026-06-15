@@ -11,6 +11,7 @@ import { RagdollBuilder } from '../engine/RagdollBuilder';
 import { BODY_TYPE_CONFIGS } from '../../constants/bodyTypes';
 import { useWorldStore } from '../../store/worldStore';
 import { useAgentStore } from '../../store/agentStore';
+import { useConnectionStore } from '../../store/connectionStore';
 import { synthiaToast } from '../../components/ui/Toast';
 import { debouncedToast } from '../../utils/toastUtils';
 import { STRINGS } from '../../constants/strings';
@@ -28,6 +29,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   const worldStore = useWorldStore();
   const agentStore = useAgentStore();
   const pendingOutcomesRef = useRef<any[]>([]);
+  const lastJointStateRef = useRef<Record<string, any>>({});
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -42,6 +44,10 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         audioEngineRef.current = new AudioEngine();
         // Don't await audio if it's blocking simulation init in some environments
         audioEngineRef.current.init().catch(err => Logger.error('Audio init failed', err));
+
+        // Global access for interaction-based initialization
+        (window as any)._synthia_audio_engine = audioEngineRef.current;
+        (window as any)._synthia_connection_store_metrics = useConnectionStore.getState().setMetrics;
 
         Logger.info('useWorld: Initializing world engine...');
         worldEngineRef.current = new WorldEngine(containerRef.current!, physicsEngineRef.current);
@@ -75,7 +81,27 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         worldEngineRef.current.start(() => {
           const eq = physicsEngineRef.current?.getEventQueue();
           if (eq) {
-            objectManagerRef.current?.update(eq);
+            // Drain events safely
+            try {
+              objectManagerRef.current?.update(eq);
+            } catch (e) {
+              // Ignore Rapier recursion errors in the loop to prevent console flooding
+            }
+          }
+
+          if (ragdollBuilderRef.current) {
+            try {
+              lastJointStateRef.current = ragdollBuilderRef.current.getJointState();
+
+              // Update camera to follow pelvis
+              const pelvis = lastJointStateRef.current.pelvis;
+              if (pelvis) {
+                const pos = new THREE.Vector3(pelvis.position[0], pelvis.position[1], pelvis.position[2]);
+                worldEngineRef.current?.getCameraManager().update(undefined, pos);
+              }
+            } catch (e) {
+              // Safety
+            }
           }
         });
         setIsReady(true);
@@ -169,8 +195,15 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       renderer.render(scene, camera);
       const frame = renderer.domElement.toDataURL('image/jpeg', 0.7);
 
-      // Get joints
-      const joints = ragdollBuilderRef.current.getJointState();
+      // Store frame size in store
+      const base64Length = frame.length - (frame.indexOf(',') + 1);
+      const padding = (frame.charAt(frame.length - 2) === '=') ? 2 : ((frame.charAt(frame.length - 1) === '=') ? 1 : 0);
+      const fileSize = (base64Length * 0.75) - padding;
+      // Using global access for store since it's used in a callback that might have stale closure
+      (window as any)._synthia_connection_store_metrics?.({ frameSize: fileSize });
+
+      // Get joints safely from the last state captured in the animation loop
+      const joints = lastJointStateRef.current;
 
       // Get audio buffer
       const audioBuffer = await audioEngineRef.current.getBuffer();

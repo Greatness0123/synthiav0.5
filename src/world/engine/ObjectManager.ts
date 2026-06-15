@@ -154,7 +154,7 @@ export class ObjectManager {
   }
 
   public update(eventQueue: RAPIER.EventQueue) {
-    (eventQueue as any).drainContactEvents((handle1: number, handle2: number, started: boolean) => {
+    eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
       if (!started) return;
 
       const col1 = this.world.getCollider(handle1);

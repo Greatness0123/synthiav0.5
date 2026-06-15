@@ -16,7 +16,6 @@ export class PhysicsEngine {
       await RAPIER.init();
       this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
       this.world.numSolverIterations = 2;
-      this.world.numAdditionalFrictionIterations = 1;
       this.eventQueue = new RAPIER.EventQueue(true);
       this.initialized = true;
       Logger.info('PhysicsEngine: Rapier initialized');
@@ -54,7 +53,7 @@ export class PhysicsEngine {
 
   public drainEvents(onContact: (handle1: number, handle2: number, started: boolean) => void): void {
     if (this.eventQueue) {
-      (this.eventQueue as any).drainContactEvents((handle1: number, handle2: number, started: boolean) => {
+      this.eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
         onContact(handle1, handle2, started);
       });
     }
