@@ -20,6 +20,10 @@ export const ToastProvider = () => {
         className: "!bg-bg-elevated !border-border !text-text-primary !rounded-btn !shadow-none !p-3",
         closeButton: true,
         duration: 4000,
+        classNames: {
+          toast: 'synthia-toast',
+          closeButton: 'synthia-toast-close'
+        }
       }}
     />
   );
@@ -57,7 +61,7 @@ export const synthiaToast = {
     <div className="bg-bg-elevated border border-border p-3 rounded-btn w-[320px] shadow-lg">
       <ToastContent message={msg} Icon={XCircle} accentColor="bg-accent-red" />
     </div>
-  ), { duration: Infinity }),
+  )),
   info: (msg: string) => toast.custom(() => (
     <div className="bg-bg-elevated border border-border p-3 rounded-btn w-[320px] shadow-lg">
       <ToastContent message={msg} Icon={Info} accentColor="bg-accent-blue" />

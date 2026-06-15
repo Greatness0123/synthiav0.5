@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { BodyTypeConfig, JointConfig } from '../../constants/bodyTypes';
+import { PhysicsEngine } from './PhysicsEngine';
 import { logger as Logger } from '../../utils/logger';
 
 export interface RagdollJoint {
@@ -17,36 +18,75 @@ export interface RagdollJoint {
 }
 
 export class RagdollBuilder {
+  private physicsEngine: PhysicsEngine;
   private world: RAPIER.World;
   private scene: THREE.Scene;
   private joints: Map<string, RagdollJoint> = new Map();
 
-  constructor(world: RAPIER.World, scene: THREE.Scene) {
-    this.world = world;
+  constructor(physicsEngine: PhysicsEngine, scene: THREE.Scene) {
+    this.physicsEngine = physicsEngine;
+    this.world = physicsEngine.getWorld();
     this.scene = scene;
   }
 
-  public build(config: BodyTypeConfig, spawnPoint: THREE.Vector3): Map<string, RagdollJoint> {
+  public async buildAsync(
+    config: BodyTypeConfig,
+    spawnPoint: THREE.Vector3,
+    simplified: boolean = false
+  ): Promise<Map<string, RagdollJoint>> {
     this.cleanup();
+    this.physicsEngine.setReady(false);
     const joints = new Map<string, RagdollJoint>();
 
+    let jointConfigs = config.joints;
+
+    if (simplified && config.id === 'humanoid') {
+      const simplifiedJointNames = [
+        'root', 'pelvis', 'thoracic_2', 'head',
+        'left_shoulder', 'left_elbow', 'left_wrist',
+        'right_shoulder', 'right_elbow', 'right_wrist',
+        'left_hip', 'left_knee', 'left_ankle',
+        'right_hip', 'right_knee', 'right_ankle'
+      ];
+
+      // Filter and patch parents
+      jointConfigs = config.joints
+        .filter(j => simplifiedJointNames.includes(j.name))
+        .map(j => {
+          let parent = j.parent;
+          // If parent is not in the simplified list, find the first ancestor that is
+          while (parent && !simplifiedJointNames.includes(parent)) {
+            const parentConfig = config.joints.find(c => c.name === parent);
+            parent = parentConfig?.parent;
+          }
+          return { ...j, parent };
+        });
+    }
+
     // Sort joints so parents are created before children
-    const sortedConfigs = [...config.joints].sort((a, b) => {
+    const sortedConfigs = [...jointConfigs].sort((a, b) => {
       if (!a.parent) return -1;
       if (!b.parent) return 1;
-      return 0; // Simplified sorting, assuming order in config is mostly correct or we can build iteratively
+      return 0;
     });
 
-    for (const jointConfig of sortedConfigs) {
+    for (let i = 0; i < sortedConfigs.length; i++) {
+      const jointConfig = sortedConfigs[i];
       try {
         const joint = this.createJoint(jointConfig, joints, spawnPoint);
         joints.set(jointConfig.name, joint);
       } catch (error) {
         Logger.error(`RagdollBuilder: Failed to create joint ${jointConfig.name}`, error);
       }
+
+      // yield to browser every 5 joints
+      if (i % 5 === 0) {
+        await new Promise(r => setTimeout(r, 0));
+      }
     }
 
     this.joints = joints;
+    this.physicsEngine.setReady(true);
     return joints;
   }
 
@@ -144,9 +184,12 @@ export class RagdollBuilder {
 
     // 5. Create Joint/Impulse Joint in Rapier
     if (parent && config.dof > 0) {
-      // Stub joint creation
-      // const jointParams = RAPIER.JointData.spherical({ x: 0, y: 0, z: 0 }, { x: 0, y: -0.1, z: 0 });
-      // this.world.createImpulseJoint(jointParams, parent.rigidBody, rigidBody, true);
+      // Create a spherical joint as a common default for multi-DOF humanoid joints
+      const jointParams = RAPIER.JointData.spherical(
+        { x: 0, y: 0.05, z: 0 }, // anchor on parent
+        { x: 0, y: -0.05, z: 0 } // anchor on child
+      );
+      this.world.createImpulseJoint(jointParams, parent.rigidBody, rigidBody, true);
     }
 
     return { config, rigidBody, collider, mesh, boneMesh, parent };

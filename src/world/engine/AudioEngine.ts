@@ -12,7 +12,8 @@ export class AudioEngine {
 
   public async init(): Promise<void> {
     try {
-      await Tone.start();
+      // Don't await Tone.start() here as it requires user gesture.
+      // We will assume it is started by a user gesture handler in App.tsx.
 
       this.masterOutput = (Tone.getContext().rawContext as AudioContext).createMediaStreamDestination();
       Tone.getDestination().connect(this.masterOutput);
