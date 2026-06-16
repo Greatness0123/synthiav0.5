@@ -10,7 +10,7 @@ export class PhysicsEngine {
   private eventQueue: RAPIER.EventQueue | null = null;
   private initialized = false;
   public isReady = false;
-  private isStepping = false;
+  public isStepping = false;
   private isMutatingWorld = false;
   private isPhysicsBroken = false;
 
