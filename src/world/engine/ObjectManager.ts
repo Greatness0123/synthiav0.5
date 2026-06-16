@@ -38,13 +38,13 @@ export class ObjectManager {
     const preset = OBJECT_PRESETS.find(p => p.id === presetId);
     if (!preset) return null;
 
-    const id = Math.random().toString(36).substr(2, 9);
+    const id = Math.random().toString(36).substring(2, 9);
 
     if (preset.id === 'piano') {
       return this.spawnPiano(id, preset, position);
     }
 
-    // Standard primitive spawn
+    // Standard primitive spawn based on original logic
     const rbDesc = preset.mass > 0 ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.fixed();
     rbDesc.setTranslation(position.x, position.y, position.z);
     const rigidBody = this.world.createRigidBody(rbDesc);
@@ -147,7 +147,38 @@ export class ObjectManager {
     if (!obj) return;
 
     this.scene.remove(obj.mesh);
-    if (obj.rigidBody) this.world.removeRigidBody(obj.rigidBody);
+    if (obj.mesh instanceof THREE.Mesh) {
+      obj.mesh.geometry.dispose();
+      (obj.mesh.material as THREE.Material).dispose();
+    } else {
+      obj.mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          (child.material as THREE.Material).dispose();
+        }
+      });
+    }
+
+    // Safely remove colliders using WASM bounds checks
+    obj.colliders.forEach((collider) => {
+      try {
+        if (collider.isValid()) {
+          this.world.removeCollider(collider, true);
+        }
+      } catch (e) {
+        console.warn('ObjectManager: Collider removal caught', e);
+      }
+    });
+
+    // Safely remove rigid body using WASM bounds checks
+    try {
+      if (obj.rigidBody && obj.rigidBody.isValid()) {
+        this.world.removeRigidBody(obj.rigidBody);
+      }
+    } catch (e) {
+      console.warn('ObjectManager: RigidBody removal caught', e);
+    }
+
     this.objects.delete(id);
   }
 
@@ -155,19 +186,41 @@ export class ObjectManager {
     return this.objects;
   }
 
+  /**
+   * Decoupled update loop: Extracts memory handlers safely before processing logic
+   */
   public update(eventQueue: RAPIER.EventQueue) {
-    const eventsBuffer: { handle1: number; handle2: number; started: boolean }[] = [];
+    const eventsBuffer: { handle1: number; handle2: number }[] = [];
 
-    eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
-      eventsBuffer.push({ handle1, handle2, started });
-    });
+    // Step 1: Drain handles quickly out of WASM space instantly
+    try {
+      eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
+        if (started) {
+          eventsBuffer.push({ handle1, handle2 });
+        }
+      });
+    } catch (error) {
+      console.warn('ObjectManager: Collision event drain failed safely caught:', error);
+      return;
+    }
 
+    // Step 2: Safely read collider properties while loop is unlocked
+    const activeColliders: { col1: RAPIER.Collider; col2: RAPIER.Collider }[] = [];
     for (const event of eventsBuffer) {
-      if (!event.started) continue;
+      try {
+        const col1 = this.world.getCollider(event.handle1);
+        const col2 = this.world.getCollider(event.handle2);
+        if (col1 && col2 && col1.isValid() && col2.isValid()) {
+          activeColliders.push({ col1, col2 });
+        }
+      } catch (error) {
+        continue;
+      }
+    }
 
-      const col1 = this.world.getCollider(event.handle1);
-      const col2 = this.world.getCollider(event.handle2);
-      if (!col1 || !col2) continue;
+    // Step 3: Run standard business logic safely
+    for (const pair of activeColliders) {
+      const { col1, col2 } = pair;
 
       const note = (col1 as any)._synthiaNote || (col2 as any)._synthiaNote;
       if (note && this.eventCallback) {
@@ -182,13 +235,15 @@ export class ObjectManager {
           (obj.colliders.includes(col1) || obj.colliders.includes(col2))
         ) {
           if (this.eventCallback) this.eventCallback('button_press', { id: obj.id });
-          (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-          setTimeout(() => {
-            if (obj.mesh)
-              (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({
-                color: 0xcc0000,
-              });
-          }, 200);
+          
+          if (obj.mesh instanceof THREE.Mesh) {
+            obj.mesh.material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+            setTimeout(() => {
+              if (obj.mesh && obj.mesh instanceof THREE.Mesh) {
+                obj.mesh.material = new THREE.MeshStandardMaterial({ color: 0xcc0000 });
+              }
+            }, 200);
+          }
         }
       });
     }

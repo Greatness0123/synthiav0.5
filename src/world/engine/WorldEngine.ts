@@ -112,7 +112,9 @@ export class WorldEngine {
       // Step physics
       if (this.physicsEngine.isReady) {
         this.physicsEngine.step();
-        if (onStep) onStep();
+        if (!this.physicsEngine.isBroken && onStep) {
+          onStep();
+        }
       }
 
       // Update camera

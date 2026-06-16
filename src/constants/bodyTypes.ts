@@ -132,7 +132,27 @@ export const BODY_TYPE_CONFIGS: Record<string, BodyTypeConfig> = {
     name: 'Quadruped (A1)',
     joints: [
       createJoint('root', undefined, 0),
-      // TODO: Full quadruped hierarchy in later phases
+      createJoint('pelvis', 'root', 3),
+
+      // Front left
+      createJoint('front_left_hip', 'pelvis', 3),
+      createJoint('front_left_knee', 'front_left_hip', 1, [[0, Math.PI * 0.9]]),
+      createJoint('front_left_ankle', 'front_left_knee', 2),
+
+      // Front right
+      createJoint('front_right_hip', 'pelvis', 3),
+      createJoint('front_right_knee', 'front_right_hip', 1, [[0, Math.PI * 0.9]]),
+      createJoint('front_right_ankle', 'front_right_knee', 2),
+
+      // Back left
+      createJoint('back_left_hip', 'pelvis', 3),
+      createJoint('back_left_knee', 'back_left_hip', 1, [[0, Math.PI * 0.9]]),
+      createJoint('back_left_ankle', 'back_left_knee', 2),
+
+      // Back right
+      createJoint('back_right_hip', 'pelvis', 3),
+      createJoint('back_right_knee', 'back_right_hip', 1, [[0, Math.PI * 0.9]]),
+      createJoint('back_right_ankle', 'back_right_knee', 2),
     ]
   },
   robotic_arm: {
@@ -140,7 +160,12 @@ export const BODY_TYPE_CONFIGS: Record<string, BodyTypeConfig> = {
     name: 'Robotic Arm (6-DOF)',
     joints: [
       createJoint('root', undefined, 0),
-      // TODO: Full robotic arm hierarchy in later phases
+      createJoint('base', 'root', 1),
+      createJoint('shoulder', 'base', 3),
+      createJoint('elbow', 'shoulder', 2),
+      createJoint('wrist_1', 'elbow', 2),
+      createJoint('wrist_2', 'wrist_1', 2),
+      createJoint('end_effector', 'wrist_2', 0),
     ]
   },
   custom: {

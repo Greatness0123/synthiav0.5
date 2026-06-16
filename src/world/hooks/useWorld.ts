@@ -34,37 +34,49 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   useEffect(() => {
     if (!containerRef.current) return;
 
+    let cancelled = false;
+
     const init = async () => {
       try {
         Logger.info("useWorld: Initializing physics...");
-        physicsEngineRef.current = new PhysicsEngine();
-        await physicsEngineRef.current.init();
+        const physicsEngine = new PhysicsEngine();
+        physicsEngineRef.current = physicsEngine;
+        await physicsEngine.init();
+        if (cancelled) {
+          physicsEngine.cleanup();
+          return;
+        }
 
         Logger.info("useWorld: Initializing audio...");
-        audioEngineRef.current = new AudioEngine();
-        // Don't await audio if it's blocking simulation init in some environments
-        audioEngineRef.current
+        const audioEngine = new AudioEngine();
+        audioEngineRef.current = audioEngine;
+        audioEngine
           .init()
           .catch((err) => Logger.error("Audio init failed", err));
 
-        // Global access for interaction-based initialization
-        (window as any)._synthia_audio_engine = audioEngineRef.current;
+        (window as any)._synthia_audio_engine = audioEngine;
         (window as any)._synthia_connection_store_metrics =
           useConnectionStore.getState().setMetrics;
 
         Logger.info("useWorld: Initializing world engine...");
-        worldEngineRef.current = new WorldEngine(
+        const worldEngine = new WorldEngine(
           containerRef.current!,
-          physicsEngineRef.current,
+          physicsEngine,
         );
+        worldEngineRef.current = worldEngine;
 
-        objectManagerRef.current = new ObjectManager(
-          physicsEngineRef.current.getWorld(),
-          worldEngineRef.current.getScene(),
-          audioEngineRef.current,
+        const objectManager = new ObjectManager(
+          physicsEngine.getWorld(),
+          worldEngine.getScene(),
+          audioEngine,
         );
+        objectManagerRef.current = objectManager;
+        if (cancelled) {
+          physicsEngine.cleanup();
+          return;
+        }
 
-        objectManagerRef.current.setEventCallback((type, data) => {
+        objectManager.setEventCallback((type, data) => {
           if (type === "piano_note") {
             pendingOutcomesRef.current.push({
               type: "outcome",
@@ -86,46 +98,52 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
           }
         });
 
-        ragdollBuilderRef.current = new RagdollBuilder(
-          physicsEngineRef.current,
-          worldEngineRef.current.getScene(),
+        const ragdollBuilder = new RagdollBuilder(
+          physicsEngine,
+          worldEngine.getScene(),
         );
+        ragdollBuilderRef.current = ragdollBuilder;
 
         Logger.info("useWorld: Starting animation loop...");
         worldEngineRef.current.start(() => {
-          if (physicsEngineRef.current?.isStepping) {
-            return; // Defer extraction to the next frame tick to avoid memory collisions
+          const physics = physicsEngineRef.current;
+          const ragdoll = ragdollBuilderRef.current;
+
+          // ABORT IMMEDIATELY IF RAGDOLL IS BUILDING/REBUILDING
+          if (!physics || physics.isStepping || physics.isMutating) {
+            return;
           }
 
-          const eq = physicsEngineRef.current?.getEventQueue();
+          const eq = physics.getEventQueue();
           if (eq) {
-            // Drain events safely
             try {
               objectManagerRef.current?.update(eq);
             } catch (error) {
-              
-              console.warn("ObjectManager update error", error);
+              console.warn("ObjectManager update error caught safely", error);
             }
           }
-          if (ragdollBuilderRef.current) {
-              try {
-                ragdollBuilderRef.current.syncVisuals();
-                lastJointStateRef.current = ragdollBuilderRef.current.getJointState();
 
-                // Update camera to follow pelvis
-                const pelvis = lastJointStateRef.current.pelvis;
-                if (pelvis) {
-                  const pos = new THREE.Vector3(pelvis.position[0], pelvis.position[1], pelvis.position[2]);
-                  worldEngineRef.current?.getCameraManager().update(undefined, pos);
-                }
-              } catch (error) {
-                // FIX 2: Changed from Logger.debug to console.warn or Logger.info
-                console.warn('Ragdoll joint state capture error', error);
+          if (ragdoll) {
+            try {
+              ragdoll.syncVisuals();
+              const state = ragdoll.getJointState();
+              lastJointStateRef.current = state;
+
+              const pelvis = state.pelvis;
+              if (pelvis) {
+                const pos = new THREE.Vector3(pelvis.position[0], pelvis.position[1], pelvis.position[2]);
+                worldEngineRef.current?.getCameraManager().update(undefined, pos);
               }
+            } catch (error) {
+              console.warn('Ragdoll state pipeline execution deferred safely:', error);
             }
-          });
-          setIsReady(true);
-          Logger.info('useWorld: Initialization complete.');
+          }
+        });
+
+        setIsReady(true);
+        // Mark rehydration/loading as complete so the startup modal will close.
+        agentStore.setHasRehydrated(true);
+        Logger.info('useWorld: Initialization complete.');
       } catch (error) {
         Logger.error("useWorld: Initialization failed", error);
         debouncedToast("physics-init-fail", () => {
@@ -137,19 +155,18 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     init();
 
     return () => {
+      cancelled = true;
       worldEngineRef.current?.stop();
       physicsEngineRef.current?.cleanup();
     };
   }, [containerRef]);
 
-  // Sync worldStore gravity and friction
   useEffect(() => {
     if (physicsEngineRef.current) {
       physicsEngineRef.current.setGravity(worldStore.gravity);
     }
   }, [worldStore.gravity]);
 
-  // Handle Ragdoll Building/Rebuilding
   useEffect(() => {
     if (!isReady || !ragdollBuilderRef.current) return;
 
@@ -176,7 +193,6 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     worldStore.spawnPoint,
   ]);
 
-  // Day/Night Cycle
   useEffect(() => {
     if (!isReady || !worldEngineRef.current) return;
 
@@ -188,12 +204,11 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     return () => clearInterval(interval);
   }, [isReady, worldStore.dayNightCycleMs, worldStore.lightState, worldStore]);
 
-  // Lighting Transition
   useEffect(() => {
     if (!worldEngineRef.current) return;
 
     const startTime = Date.now();
-    const duration = 30000; // 30s transition
+    const duration = 30000;
 
     const update = () => {
       const elapsed = Date.now() - startTime;
@@ -226,11 +241,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       const scene = worldEngineRef.current.getScene();
       const camera = worldEngineRef.current.getCamera();
 
-      // Capture frame as JPEG
       renderer.render(scene, camera);
       const frame = renderer.domElement.toDataURL("image/jpeg", 0.7);
 
-      // Store frame size in store
       const base64Length = frame.length - (frame.indexOf(",") + 1);
       const padding =
         frame.charAt(frame.length - 2) === "="
@@ -239,15 +252,12 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
             ? 1
             : 0;
       const fileSize = base64Length * 0.75 - padding;
-      // Using global access for store since it's used in a callback that might have stale closure
+      
       (window as any)._synthia_connection_store_metrics?.({
         frameSize: fileSize,
       });
 
-      // Get joints safely from the last state captured in the animation loop
       const joints = lastJointStateRef.current;
-
-      // Get audio buffer
       const audioBuffer = await audioEngineRef.current.getBuffer();
 
       return {
@@ -262,7 +272,6 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       const outcomes = [...pendingOutcomesRef.current];
       pendingOutcomesRef.current = [];
 
-      // Example fall detection
       if (agentStore.status === "falling") {
         outcomes.push({
           type: "outcome",

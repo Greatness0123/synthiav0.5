@@ -6,6 +6,9 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { logger as Logger } from '../../utils/logger';
 
 export class PhysicsEngine {
+  private static rapierInitPromise: Promise<void> | null = null;
+  private static rapierInitialized = false;
+
   private world: RAPIER.World | null = null;
   private eventQueue: RAPIER.EventQueue | null = null;
   private initialized = false;
@@ -14,13 +17,32 @@ export class PhysicsEngine {
   private isMutatingWorld = false;
   private isPhysicsBroken = false;
 
+  private static async ensureRapierInitialized(): Promise<void> {
+    if (PhysicsEngine.rapierInitialized) return;
+
+    if (!PhysicsEngine.rapierInitPromise) {
+      PhysicsEngine.rapierInitPromise = (async () => {
+        await RAPIER.init();
+        PhysicsEngine.rapierInitialized = true;
+      })();
+    }
+
+    try {
+      await PhysicsEngine.rapierInitPromise;
+    } catch (error) {
+      PhysicsEngine.rapierInitPromise = null;
+      throw error;
+    }
+  }
+
   public async init(): Promise<void> {
     try {
-      await RAPIER.init();
+      await PhysicsEngine.ensureRapierInitialized();
       this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-      this.world.numSolverIterations = 2;
+      this.world.numSolverIterations = 16;
       this.eventQueue = new RAPIER.EventQueue(true);
       this.initialized = true;
+      this.isPhysicsBroken = false;
       Logger.info('PhysicsEngine: Rapier initialized');
     } catch (error) {
       Logger.error('PhysicsEngine: Failed to initialize Rapier', error);
@@ -35,7 +57,7 @@ export class PhysicsEngine {
       !this.world ||
       !this.eventQueue ||
       this.isStepping ||
-      this.isMutatingWorld ||
+      this.isMutatingWorld || // Instantly drops frames when mutating
       this.isPhysicsBroken
     ) return;
 
@@ -45,14 +67,35 @@ export class PhysicsEngine {
     } catch (error) {
       Logger.error('PhysicsEngine: Fatal WASM memory or aliasing fault detected.', error);
       this.isPhysicsBroken = true;
+      this.isReady = false;
     } finally {
       this.isStepping = false;
     }
   }
 
+  public get isBroken(): boolean {
+    return this.isPhysicsBroken;
+  }
+
   public setMutating(mutating: boolean): void {
     this.isMutatingWorld = mutating;
     Logger.info(`PhysicsEngine: Mutation lock set to ${mutating}`);
+    if (mutating) {
+      // Flush any pending events out of WASM space to avoid aliasing when we mutate the world
+      try {
+        if (this.eventQueue) {
+          this.eventQueue.drainCollisionEvents(() => {});
+        }
+      } catch (e) {
+        Logger.warn('PhysicsEngine: Failed to flush event queue during mutation safe-guard', e);
+      }
+      // Ensure step loop will not run while we're mutating
+      this.isReady = false;
+    }
+  }
+
+  public get isMutating(): boolean {
+    return this.isMutatingWorld;
   }
 
   public setReady(ready: boolean): void {
@@ -77,10 +120,25 @@ export class PhysicsEngine {
   }
 
   public drainEvents(onContact: (handle1: number, handle2: number, started: boolean) => void): void {
-    if (this.eventQueue) {
-      this.eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
-        onContact(handle1, handle2, started);
-      });
+    if (this.eventQueue && !this.isMutatingWorld && !this.isPhysicsBroken) {
+      try {
+        this.eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
+          onContact(handle1, handle2, started);
+        });
+      } catch (e) {
+        Logger.warn('PhysicsEngine: drainEvents failed safely caught', e);
+      }
+    }
+  }
+
+  /**
+   * Forcefully clear any pending events. Safe to call while preparing mutations.
+   */
+  public flushEventQueue(): void {
+    try {
+      if (this.eventQueue) this.eventQueue.drainCollisionEvents(() => {});
+    } catch (e) {
+      Logger.warn('PhysicsEngine: flushEventQueue failed safely caught', e);
     }
   }
 
@@ -91,5 +149,6 @@ export class PhysicsEngine {
     this.eventQueue = null;
     this.initialized = false;
     this.isReady = false;
+    this.isPhysicsBroken = false;
   }
 }
