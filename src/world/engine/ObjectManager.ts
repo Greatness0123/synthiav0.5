@@ -156,12 +156,18 @@ export class ObjectManager {
   }
 
   public update(eventQueue: RAPIER.EventQueue) {
-    eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
-      if (!started) return;
+    const eventsBuffer: { handle1: number; handle2: number; started: boolean }[] = [];
 
-      const col1 = this.world.getCollider(handle1);
-      const col2 = this.world.getCollider(handle2);
-      if (!col1 || !col2) return;
+    eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
+      eventsBuffer.push({ handle1, handle2, started });
+    });
+
+    for (const event of eventsBuffer) {
+      if (!event.started) continue;
+
+      const col1 = this.world.getCollider(event.handle1);
+      const col2 = this.world.getCollider(event.handle2);
+      if (!col1 || !col2) continue;
 
       const note = (col1 as any)._synthiaNote || (col2 as any)._synthiaNote;
       if (note && this.eventCallback) {
@@ -170,15 +176,21 @@ export class ObjectManager {
       }
 
       // Button flash logic
-      this.objects.forEach(obj => {
-        if (obj.preset.id === 'button' && (obj.colliders.includes(col1) || obj.colliders.includes(col2))) {
+      this.objects.forEach((obj) => {
+        if (
+          obj.preset.id === 'button' &&
+          (obj.colliders.includes(col1) || obj.colliders.includes(col2))
+        ) {
           if (this.eventCallback) this.eventCallback('button_press', { id: obj.id });
           (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xffffff });
           setTimeout(() => {
-            if (obj.mesh) (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: 0xcc0000 });
+            if (obj.mesh)
+              (obj.mesh as THREE.Mesh).material = new THREE.MeshStandardMaterial({
+                color: 0xcc0000,
+              });
           }, 200);
         }
       });
-    });
+    }
   }
 }

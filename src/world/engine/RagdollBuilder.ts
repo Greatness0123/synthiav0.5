@@ -141,29 +141,40 @@ export class RagdollBuilder {
   }
 
   public syncVisuals(): void {
-    this.joints.forEach((joint) => {
-      // 1. Sync sphere mesh
-      const pos = joint.rigidBody.translation();
-      const rot = joint.rigidBody.rotation();
-      joint.mesh.position.set(pos.x, pos.y, pos.z);
-      joint.mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+    try {
+      this.joints.forEach((joint) => {
+        // 1. Sync sphere mesh - immediate conversion to plain values
+        const t = joint.rigidBody.translation();
+        const r = joint.rigidBody.rotation();
+        const pos = { x: t.x, y: t.y, z: t.z };
+        const rot = { x: r.x, y: r.y, z: r.z, w: r.w };
 
-      // 2. Sync bone mesh (capsule between this and parent)
-      if (joint.parent && joint.boneMesh) {
-        const parentPos = joint.parent.rigidBody.translation();
-        const childPos = pos;
+        joint.mesh.position.set(pos.x, pos.y, pos.z);
+        joint.mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
 
-        const start = new THREE.Vector3(parentPos.x, parentPos.y, parentPos.z);
-        const end = new THREE.Vector3(childPos.x, childPos.y, childPos.z);
+        // 2. Sync bone mesh (capsule between this and parent)
+        if (joint.parent && joint.boneMesh) {
+          const pt = joint.parent.rigidBody.translation();
+          const parentPos = { x: pt.x, y: pt.y, z: pt.z };
+          const childPos = pos;
 
-        const direction = new THREE.Vector3().subVectors(end, start);
-        const length = direction.length();
+          const start = new THREE.Vector3(parentPos.x, parentPos.y, parentPos.z);
+          const end = new THREE.Vector3(childPos.x, childPos.y, childPos.z);
 
-        joint.boneMesh.position.copy(start).add(direction.clone().multiplyScalar(0.5));
-        joint.boneMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
-        joint.boneMesh.scale.set(1, length / 0.1, 1); // 0.1 is base capsule height
-      }
-    });
+          const direction = new THREE.Vector3().subVectors(end, start);
+          const length = direction.length();
+
+          joint.boneMesh.position.copy(start).add(direction.clone().multiplyScalar(0.5));
+          joint.boneMesh.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            direction.clone().normalize()
+          );
+          joint.boneMesh.scale.set(1, length / 0.1, 1); // 0.1 is base capsule height
+        }
+      });
+    } catch (error) {
+      Logger.error('RagdollBuilder: Failed to sync visuals', error);
+    }
   }
 
   public resetToSpawn(spawnPoint: THREE.Vector3): void {
