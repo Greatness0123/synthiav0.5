@@ -198,11 +198,12 @@ export class RagdollBuilder {
         (joint.boneMesh.material as THREE.Material).dispose();
       }
 
-      try {
+            try {
         this.world.removeRigidBody(joint.rigidBody);
       } catch (error) {
         // Body might already be gone or world invalidated
-        Logger.debug('Failed to remove rigid body during cleanup', error);
+        // FIXED: Changed from Logger.debug to console.warn
+        console.warn('Failed to remove rigid body during cleanup safely caught:', error);
       }
     });
     this.joints.clear();
