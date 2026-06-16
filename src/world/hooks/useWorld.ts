@@ -93,6 +93,10 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
         Logger.info("useWorld: Starting animation loop...");
         worldEngineRef.current.start(() => {
+          if (physicsEngineRef.current?.isStepping) {
+            return; // Defer extraction to the next frame tick to avoid memory collisions
+          }
+
           const eq = physicsEngineRef.current?.getEventQueue();
           if (eq) {
             // Drain events safely
