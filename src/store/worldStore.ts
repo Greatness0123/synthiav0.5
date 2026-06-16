@@ -44,7 +44,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   globalFriction: 0.5,
   bodyType: 'humanoid',
   bodyMode: 'rigid',
-  spawnPoint: { x: 0, y: 1, z: 0 },
+  spawnPoint: { x: 0, y: 0.05, z: 0 },
   cameraMode: 'third_person',
   godModeOpen: false,
   simplifiedSkeleton: true,

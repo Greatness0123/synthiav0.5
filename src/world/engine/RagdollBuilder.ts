@@ -138,7 +138,14 @@ export class RagdollBuilder {
     }
   }
 
+  /**
+   * Applies joint targets using the low-level raw set API.
+   * This is necessary because the Rapier JS high-level API for Spherical joints
+   * is missing motor configuration methods in this version (0.19.3).
+   * Numeric axis indices for 3D joints: 0-2 = Linear, 3-5 = Angular (X, Y, Z).
+   */
   public applyJointTargets(targets: Record<string, number | [number, number, number]>): void {
+    const rawSet = (this.world.impulseJoints as any).raw;
     this.joints.forEach((joint, name) => {
       if (!joint.impulseJoint || !joint.impulseJoint.isValid()) return;
       const target = targets[name];
@@ -146,35 +153,40 @@ export class RagdollBuilder {
 
       const stiffness = joint.config.kp || 150;
       const damping = joint.config.kd || 12;
+      const handle = joint.impulseJoint.handle;
 
-      if (joint.impulseJoint.isSpherical()) {
-        const sJoint = joint.impulseJoint as RAPIER.SphericalImpulseJoint;
+      const type = joint.impulseJoint.type();
+      if (type === RAPIER.JointType.Spherical) {
         if (Array.isArray(target) && target.length === 3) {
-          const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(target[0], target[1], target[2]));
-          sJoint.configureMotorPosition({ x: q.x, y: q.y, z: q.z, w: q.w }, stiffness, damping);
+          const e = new THREE.Euler(target[0], target[1], target[2]);
+          rawSet.jointConfigureMotorPosition(handle, 3, e.x, stiffness, damping);
+          rawSet.jointConfigureMotorPosition(handle, 4, e.y, stiffness, damping);
+          rawSet.jointConfigureMotorPosition(handle, 5, e.z, stiffness, damping);
         }
-      } else if (joint.impulseJoint.isRevolute()) {
-        const rJoint = joint.impulseJoint as RAPIER.RevoluteImpulseJoint;
+      } else if (type === RAPIER.JointType.Revolute) {
         if (typeof target === 'number') {
-          rJoint.configureMotorPosition(target, stiffness, damping);
+          // Revolute joints typically use axis 0 for their single DOF
+          rawSet.jointConfigureMotorPosition(handle, 0, target, stiffness, damping);
         }
       }
     });
   }
 
   public setMode(mode: 'rigid' | 'ragdoll'): void {
+    const rawSet = (this.world.impulseJoints as any).raw;
     this.joints.forEach(joint => {
       if (!joint.impulseJoint || !joint.impulseJoint.isValid()) return;
       const stiffness = mode === 'rigid' ? (joint.config.kp || 150) : 0;
       const damping = mode === 'rigid' ? (joint.config.kd || 12) : 5;
+      const handle = joint.impulseJoint.handle;
 
-      const type = (joint.impulseJoint as any).type();
+      const type = joint.impulseJoint.type();
       if (type === RAPIER.JointType.Spherical) {
-        const sJoint = joint.impulseJoint as RAPIER.SphericalImpulseJoint;
-        sJoint.configureMotorPosition({ x: 0, y: 0, z: 0, w: 1 }, stiffness, damping);
+        rawSet.jointConfigureMotorPosition(handle, 3, 0, stiffness, damping);
+        rawSet.jointConfigureMotorPosition(handle, 4, 0, stiffness, damping);
+        rawSet.jointConfigureMotorPosition(handle, 5, 0, stiffness, damping);
       } else if (type === RAPIER.JointType.Revolute) {
-        const rJoint = joint.impulseJoint as RAPIER.RevoluteImpulseJoint;
-        rJoint.configureMotorPosition(0, stiffness, damping);
+        rawSet.jointConfigureMotorPosition(handle, 0, 0, stiffness, damping);
       }
     });
   }
@@ -264,8 +276,12 @@ export class RagdollBuilder {
     const boneLen = boneVec.length();
     const boneCenter = new THREE.Vector3().addVectors(parentJointPos, jointWorldPos).multiplyScalar(0.5);
 
+    // Calculate initial rotation to align bone with direction vector
+    const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), boneVec.clone().normalize());
+
     const rbDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(boneCenter.x, boneCenter.y, boneCenter.z)
+      .setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w })
       .setLinearDamping(0.8)
       .setAngularDamping(0.8);
 
@@ -277,10 +293,7 @@ export class RagdollBuilder {
     const colDesc = RAPIER.ColliderDesc.capsule(halfHeight, thickness)
       .setCollisionGroups(getCollisionMask(RAGDOLL_GROUP, ENVIRONMENT_GROUP));
 
-    // Rotate collider to align with bone direction
-    const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), boneVec.clone().normalize());
-    colDesc.setRotation(quaternion);
-
+    // Collider is now naturally aligned because we rotated the rigid body
     const collider = this.world.createCollider(colDesc, rigidBody);
 
     const meshGeo = new THREE.CapsuleGeometry(thickness, Math.max(0.001, boneLen - 2 * thickness), 4, 8);
@@ -314,19 +327,31 @@ export class RagdollBuilder {
       if (config.dof > 0) {
         const stiffness = config.kp || 150;
         const damping = config.kd || 12;
+        const rawSet = (this.world.impulseJoints as any).raw;
+        const handle = impulseJoint.handle;
 
-        const type = (impulseJoint as any).type();
+        const type = impulseJoint.type();
         if (type === RAPIER.JointType.Spherical) {
-          const joint = impulseJoint as RAPIER.SphericalImpulseJoint;
-          joint.configureMotorPosition({ x: 0, y: 0, z: 0, w: 1 }, stiffness, damping);
+          rawSet.jointConfigureMotorPosition(handle, 3, 0, stiffness, damping);
+          rawSet.jointConfigureMotorPosition(handle, 4, 0, stiffness, damping);
+          rawSet.jointConfigureMotorPosition(handle, 5, 0, stiffness, damping);
         } else if (type === RAPIER.JointType.Revolute) {
-          const joint = impulseJoint as RAPIER.RevoluteImpulseJoint;
-          joint.configureMotorPosition(0, stiffness, damping);
+          rawSet.jointConfigureMotorPosition(handle, 0, 0, stiffness, damping);
         }
       }
     }
 
     return { config, rigidBody, collider, mesh, impulseJoint, parent };
+  }
+
+  /**
+   * Applies an external impulse to a specific part of the ragdoll for testing recovery.
+   */
+  public push(partName: string, impulse: THREE.Vector3): void {
+    const part = this.joints.get(partName);
+    if (part && part.rigidBody && part.rigidBody.isValid()) {
+      part.rigidBody.applyImpulse({ x: impulse.x, y: impulse.y, z: impulse.z }, true);
+    }
   }
 
   private getJointWorldPosition(joint: RagdollJoint): THREE.Vector3 {
@@ -347,6 +372,7 @@ export class RagdollBuilder {
 
     // We need the bone length. We can get it from config.offset
     const boneLen = new THREE.Vector3(...joint.config.offset).length();
-    return boneCenter.add(boneDir.multiplyScalar(boneLen / 2));
+    // Use clone to avoid modifying boneCenter in place
+    return boneCenter.clone().add(boneDir.clone().multiplyScalar(boneLen / 2));
   }
 }
