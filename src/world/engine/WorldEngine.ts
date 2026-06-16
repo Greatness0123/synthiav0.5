@@ -33,6 +33,9 @@ export class WorldEngine {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(window.devicePixelRatio);
+
+    // Clear existing canvas to prevent duplicates
+    this.container.querySelectorAll('canvas').forEach(c => c.remove());
     this.container.appendChild(this.renderer.domElement);
 
     this.cameraManager = new CameraManager(this.renderer, this.scene, this.renderer.domElement);

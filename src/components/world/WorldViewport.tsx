@@ -62,7 +62,7 @@ export const WorldViewport: React.FC = () => {
 
       <ModelInputPiP />
 
-      {pianoRewards.map(pr => (
+      {(pianoRewards || []).map(pr => (
         <PianoReward key={pr.id} reward={pr.reward} x={pr.x} y={pr.y} />
       ))}
     </div>
