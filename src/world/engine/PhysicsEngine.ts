@@ -11,6 +11,8 @@ export class PhysicsEngine {
   private initialized = false;
   public isReady = false;
   private isStepping = false;
+  private isMutatingWorld = false;
+  private isPhysicsBroken = false;
 
   public async init(): Promise<void> {
     try {
@@ -27,14 +29,30 @@ export class PhysicsEngine {
   }
 
   public step(): void {
-    if (!this.initialized || !this.isReady || !this.world || !this.eventQueue || this.isStepping) return;
+    if (
+      !this.initialized ||
+      !this.isReady ||
+      !this.world ||
+      !this.eventQueue ||
+      this.isStepping ||
+      this.isMutatingWorld ||
+      this.isPhysicsBroken
+    ) return;
 
     this.isStepping = true;
     try {
       this.world.step(this.eventQueue);
+    } catch (error) {
+      Logger.error('PhysicsEngine: Fatal WASM memory or aliasing fault detected.', error);
+      this.isPhysicsBroken = true;
     } finally {
       this.isStepping = false;
     }
+  }
+
+  public setMutating(mutating: boolean): void {
+    this.isMutatingWorld = mutating;
+    Logger.debug(`PhysicsEngine: Mutation lock set to ${mutating}`);
   }
 
   public setReady(ready: boolean): void {

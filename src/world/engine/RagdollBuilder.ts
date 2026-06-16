@@ -36,10 +36,13 @@ export class RagdollBuilder {
     simplified: boolean = false
   ): Promise<Map<string, RagdollJoint>> {
     const buildId = ++this.currentBuildId;
+    this.physicsEngine.setMutating(true);
     this.physicsEngine.setReady(false);
-    this.cleanup();
 
-    const joints = new Map<string, RagdollJoint>();
+    try {
+      this.cleanup();
+
+      const joints = new Map<string, RagdollJoint>();
 
     let jointConfigs = config.joints;
 
@@ -91,11 +94,16 @@ export class RagdollBuilder {
       }
     }
 
-    if (buildId === this.currentBuildId) {
-      this.joints = joints;
-      this.physicsEngine.setReady(true);
+      if (buildId === this.currentBuildId) {
+        this.joints = joints;
+        this.physicsEngine.setReady(true);
+      }
+      return joints;
+    } finally {
+      if (buildId === this.currentBuildId) {
+        this.physicsEngine.setMutating(false);
+      }
     }
-    return joints;
   }
 
   public applyJointTargets(targets: Record<string, number | [number, number, number]>): void {
@@ -205,6 +213,13 @@ export class RagdollBuilder {
 
     // 5. Create Joint/Impulse Joint in Rapier
     if (parent && config.dof > 0) {
+      if (!parent.rigidBody || !rigidBody) {
+        throw new Error(`RagdollBuilder: Cannot create joint ${config.name} - bodies not instantiated`);
+      }
+      if (parent.rigidBody === rigidBody) {
+        throw new Error(`RagdollBuilder: Cannot create joint ${config.name} - Body A and Body B are the same`);
+      }
+
       // Create a spherical joint as a common default for multi-DOF humanoid joints
       const jointParams = RAPIER.JointData.spherical(
         { x: 0, y: 0.05, z: 0 }, // anchor on parent

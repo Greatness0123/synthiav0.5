@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { logger as Logger } from '../../utils/logger';
 
 export type CameraMode = 'third_person' | 'first_person' | 'model_input';
@@ -14,14 +15,15 @@ export class CameraManager {
   private renderTarget: THREE.WebGLRenderTarget;
   private mode: CameraMode = 'third_person';
   private controls: OrbitControls;
+  private transformControls: TransformControls;
   private renderer: THREE.WebGLRenderer;
 
-  constructor(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement) {
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, canvas: HTMLCanvasElement) {
     this.renderer = renderer;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
 
-    this.mainCamera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
+    this.mainCamera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
     this.mainCamera.position.set(2, 2, 2);
 
     this.headCamera = new THREE.PerspectiveCamera(90, 480 / 270, 0.01, 100);
@@ -30,6 +32,14 @@ export class CameraManager {
 
     this.controls = new OrbitControls(this.mainCamera, canvas);
     this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.05;
+
+    this.transformControls = new TransformControls(this.mainCamera, canvas);
+    scene.add(this.transformControls.getHelper());
+
+    this.transformControls.addEventListener('dragging-changed', (event) => {
+      this.controls.enabled = !event.value;
+    });
   }
 
   public update(headMatrix?: THREE.Matrix4, targetPos?: THREE.Vector3): void {
@@ -49,8 +59,10 @@ export class CameraManager {
       }
     }
 
-    if (this.mode === 'third_person' && targetPos) {
-      this.controls.target.lerp(targetPos, 0.1);
+    if (this.mode === 'third_person') {
+      if (targetPos) {
+        this.controls.target.lerp(targetPos, 0.1);
+      }
       this.controls.update();
     }
   }
@@ -66,6 +78,19 @@ export class CameraManager {
     this.mode = mode;
     this.controls.enabled = mode === 'third_person';
     Logger.info(`CameraManager: Switched to ${mode}`);
+  }
+
+  public handleResize(width: number, height: number): void {
+    this.mainCamera.aspect = width / height;
+    this.mainCamera.updateProjectionMatrix();
+  }
+
+  public attachTransform(object: THREE.Object3D | null): void {
+    if (object) {
+      this.transformControls.attach(object);
+    } else {
+      this.transformControls.detach();
+    }
   }
 
   public getMainCamera(): THREE.PerspectiveCamera {
