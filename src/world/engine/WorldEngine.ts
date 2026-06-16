@@ -30,21 +30,21 @@ export class WorldEngine {
     const width = container.clientWidth;
     const height = container.clientHeight;
 
-    this.camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
-    this.camera.position.set(5, 5, 5);
-    this.camera.lookAt(0, 0, 0);
-
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.container.appendChild(this.renderer.domElement);
 
-    this.cameraManager = new CameraManager(this.renderer, this.renderer.domElement);
+    this.cameraManager = new CameraManager(this.renderer, this.scene, this.renderer.domElement);
+    this.camera = this.cameraManager.getMainCamera();
+    this.camera.position.set(5, 5, 5);
+    this.camera.lookAt(0, 0, 0);
 
     this.setupLights();
     this.setupEnvironment();
 
     window.addEventListener('resize', this.onWindowResize);
+    this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
   }
 
   private setupLights(): void {
@@ -58,7 +58,7 @@ export class WorldEngine {
   }
 
   private setupEnvironment(): void {
-    const gridHelper = new THREE.GridHelper(20, 20, 0x2a2a2a, 0x1a1a1a);
+    const gridHelper = new THREE.GridHelper(1000, 100, 0x444444, 0x222222);
     this.scene.add(gridHelper);
   }
 
@@ -66,9 +66,40 @@ export class WorldEngine {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
 
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.cameraManager.handleResize(width, height);
     this.renderer.setSize(width, height);
+  };
+
+  private onPointerDown = (event: PointerEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const coords = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1
+    );
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(coords, this.camera);
+
+    const intersects = raycaster.intersectObjects(this.scene.children, true);
+    let targetObject: THREE.Object3D | null = null;
+
+    for (const intersect of intersects) {
+      let current: THREE.Object3D | null = intersect.object;
+      while (current) {
+        if (current.userData.isSynthiaPrimitive) {
+          targetObject = current;
+          break;
+        }
+        current = current.parent;
+      }
+      if (targetObject) break;
+    }
+
+    if (targetObject) {
+      this.cameraManager.attachTransform(targetObject);
+    } else {
+      this.cameraManager.attachTransform(null);
+    }
   };
 
   public start(onStep?: () => void): void {
@@ -110,6 +141,7 @@ export class WorldEngine {
       cancelAnimationFrame(this.animationFrameId);
     }
     window.removeEventListener('resize', this.onWindowResize);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.dispose();
     Logger.info('WorldEngine: Animation loop stopped');
   }

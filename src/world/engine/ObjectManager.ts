@@ -71,6 +71,7 @@ export class ObjectManager {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.copy(position);
+    mesh.userData.isSynthiaPrimitive = true;
     this.scene.add(mesh);
 
     const collider = this.world.createCollider(colDesc, rigidBody);
@@ -93,6 +94,7 @@ export class ObjectManager {
   private spawnPiano(id: string, preset: ObjectPreset, position: THREE.Vector3): WorldObject {
     const group = new THREE.Group();
     group.position.copy(position);
+    group.userData.isSynthiaPrimitive = true;
     this.scene.add(group);
 
     const rbDesc = RAPIER.RigidBodyDesc.fixed();
