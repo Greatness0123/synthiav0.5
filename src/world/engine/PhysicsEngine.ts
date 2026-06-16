@@ -52,7 +52,7 @@ export class PhysicsEngine {
 
   public setMutating(mutating: boolean): void {
     this.isMutatingWorld = mutating;
-    Logger.debug(`PhysicsEngine: Mutation lock set to ${mutating}`);
+    Logger.info(`PhysicsEngine: Mutation lock set to ${mutating}`);
   }
 
   public setReady(ready: boolean): void {

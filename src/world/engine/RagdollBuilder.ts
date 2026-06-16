@@ -56,7 +56,7 @@ export class RagdollBuilder {
       ];
 
       // Filter and patch parents
-      jointConfigs = config.joints
+      jointConfigs = (config.joints || [])
         .filter(j => simplifiedJointNames.includes(j.name))
         .map(j => {
           let parent = j.parent;
@@ -140,12 +140,39 @@ export class RagdollBuilder {
     return state;
   }
 
+  public syncVisuals(): void {
+    this.joints.forEach((joint) => {
+      // 1. Sync sphere mesh
+      const pos = joint.rigidBody.translation();
+      const rot = joint.rigidBody.rotation();
+      joint.mesh.position.set(pos.x, pos.y, pos.z);
+      joint.mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+
+      // 2. Sync bone mesh (capsule between this and parent)
+      if (joint.parent && joint.boneMesh) {
+        const parentPos = joint.parent.rigidBody.translation();
+        const childPos = pos;
+
+        const start = new THREE.Vector3(parentPos.x, parentPos.y, parentPos.z);
+        const end = new THREE.Vector3(childPos.x, childPos.y, childPos.z);
+
+        const direction = new THREE.Vector3().subVectors(end, start);
+        const length = direction.length();
+
+        joint.boneMesh.position.copy(start).add(direction.clone().multiplyScalar(0.5));
+        joint.boneMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
+        joint.boneMesh.scale.set(1, length / 0.1, 1); // 0.1 is base capsule height
+      }
+    });
+  }
+
   public resetToSpawn(spawnPoint: THREE.Vector3): void {
     this.joints.forEach((joint) => {
       joint.rigidBody.setTranslation({ x: spawnPoint.x, y: spawnPoint.y, z: spawnPoint.z }, true);
       joint.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
       joint.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
     });
+    this.syncVisuals();
   }
 
   public cleanup(): void {

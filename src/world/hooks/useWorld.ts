@@ -92,6 +92,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
           if (ragdollBuilderRef.current) {
             try {
+              ragdollBuilderRef.current.syncVisuals();
               lastJointStateRef.current = ragdollBuilderRef.current.getJointState();
 
               // Update camera to follow pelvis
