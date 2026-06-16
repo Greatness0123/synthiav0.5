@@ -7,54 +7,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { BodyTypeConfig, JointConfig } from '../../constants/bodyTypes';
 import { PhysicsEngine } from './PhysicsEngine';
 import { logger as Logger } from '../../utils/logger';
-
-const JOINT_OFFSETS: Record<string, THREE.Vector3> = {
-  root: new THREE.Vector3(0, 0, 0),
-  pelvis: new THREE.Vector3(0, 0.25, 0),
-  lumbar_1: new THREE.Vector3(0, 0.12, 0),
-  spine: new THREE.Vector3(0, 0.12, 0),
-  lumbar_3: new THREE.Vector3(0, 0.12, 0),
-  thoracic_1: new THREE.Vector3(0, 0.12, 0),
-  chest: new THREE.Vector3(0, 0.12, 0),
-  thoracic_3: new THREE.Vector3(0, 0.08, 0),
-  thoracic_4: new THREE.Vector3(0, 0.08, 0),
-  cervical_1: new THREE.Vector3(0, 0.08, 0),
-  neck: new THREE.Vector3(0, 0.06, 0),
-  head: new THREE.Vector3(0, 0.18, 0),
-  left_clavicle: new THREE.Vector3(-0.1, 0.0, 0),
-  left_shoulder: new THREE.Vector3(-0.15, 0.0, 0),
-  left_elbow: new THREE.Vector3(-0.18, -0.12, 0),
-  left_forearm_rotation: new THREE.Vector3(-0.15, -0.18, 0),
-  left_wrist: new THREE.Vector3(-0.1, -0.25, 0),
-  right_clavicle: new THREE.Vector3(0.1, 0.0, 0),
-  right_shoulder: new THREE.Vector3(0.15, 0.0, 0),
-  right_elbow: new THREE.Vector3(0.18, -0.12, 0),
-  right_forearm_rotation: new THREE.Vector3(0.15, -0.18, 0),
-  right_wrist: new THREE.Vector3(0.1, -0.25, 0),
-  left_hip: new THREE.Vector3(-0.1, -0.15, 0),
-  left_knee: new THREE.Vector3(-0.1, -0.33, 0),
-  left_ankle: new THREE.Vector3(-0.1, -0.55, 0),
-  right_hip: new THREE.Vector3(0.1, -0.15, 0),
-  right_knee: new THREE.Vector3(0.1, -0.33, 0),
-  right_ankle: new THREE.Vector3(0.1, -0.55, 0),
-  left_bigtoe_mtp: new THREE.Vector3(-0.1, -0.58, 0.04),
-  left_bigtoe_ip: new THREE.Vector3(-0.1, -0.62, 0.04),
-  right_bigtoe_mtp: new THREE.Vector3(0.1, -0.58, 0.04),
-  right_bigtoe_ip: new THREE.Vector3(0.1, -0.62, 0.04),
-  left_toe2_mtp: new THREE.Vector3(-0.08, -0.58, 0.04),
-  left_toe2_pip: new THREE.Vector3(-0.08, -0.62, 0.04),
-  left_toe2_dip: new THREE.Vector3(-0.08, -0.66, 0.04),
-  right_toe2_mtp: new THREE.Vector3(0.08, -0.58, 0.04),
-  right_toe2_pip: new THREE.Vector3(0.08, -0.62, 0.04),
-  right_toe2_dip: new THREE.Vector3(0.08, -0.66, 0.04),
-};
+import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
 
 export interface RagdollJoint {
   config: JointConfig;
   rigidBody: RAPIER.RigidBody;
   collider: RAPIER.Collider;
   mesh: THREE.Mesh;
-  boneMesh?: THREE.Mesh;
+  impulseJoint?: RAPIER.ImpulseJoint;
   parent?: RagdollJoint;
 }
 
@@ -64,7 +24,6 @@ export class RagdollBuilder {
   private scene: THREE.Scene;
   private joints: Map<string, RagdollJoint> = new Map();
   private currentBuildId: number = 0;
-  private currentBuildMask: number = 1;
 
   constructor(physicsEngine: PhysicsEngine, scene: THREE.Scene) {
     this.physicsEngine = physicsEngine;
@@ -72,9 +31,6 @@ export class RagdollBuilder {
     this.scene = scene;
   }
 
-  /**
-   * Run completely synchronously inside a single frame execution to guarantee WebAssembly safety.
-   */
   public async build(
     config: BodyTypeConfig,
     spawnPoint: THREE.Vector3,
@@ -82,12 +38,8 @@ export class RagdollBuilder {
   ): Promise<Map<string, RagdollJoint>> {
     const buildId = ++this.currentBuildId;
     
-    // Explicitly lock out any incoming animation ticks or stepping loops
     this.physicsEngine.setMutating(true);
     this.physicsEngine.setReady(false);
-    // assign a per-build collision mask to keep this ragdoll from self-colliding
-    const buildMask = 1 << (buildId % 30);
-    this.currentBuildMask = buildMask;
 
     let buildFailed = false;
 
@@ -110,15 +62,20 @@ export class RagdollBuilder {
           .filter(j => simplifiedJointNames.includes(j.name))
           .map(j => {
             let parent = j.parent;
+            let totalOffset = new THREE.Vector3(...j.offset);
             while (parent && !simplifiedJointNames.includes(parent)) {
               const parentConfig = config.joints.find(c => c.name === parent);
-              parent = parentConfig?.parent;
+              if (parentConfig) {
+                totalOffset.add(new THREE.Vector3(...parentConfig.offset));
+                parent = parentConfig.parent;
+              } else {
+                break;
+              }
             }
-            return { ...j, parent };
+            return { ...j, parent, offset: [totalOffset.x, totalOffset.y, totalOffset.z] as [number, number, number] };
           });
       }
 
-      // Track dependencies dynamically without splitting code blocks using setTimeout
       let configsToProcess = [...jointConfigs];
       let iterations = 0;
       const maxIterations = configsToProcess.length * 4;
@@ -128,7 +85,6 @@ export class RagdollBuilder {
         const current = configsToProcess.shift();
         if (!current) continue;
 
-        // Ensure the parent is fully loaded and built in the map first
         const meetsDependencies = !current.parent || joints.has(current.parent);
 
         if (meetsDependencies) {
@@ -141,7 +97,6 @@ export class RagdollBuilder {
             Logger.error(`RagdollBuilder: Failed to create joint ${current.name}. Reason: ${error.message}`, error);
           }
         } else {
-          // Requeue it to build once parent elements exist
           configsToProcess.push(current);
         }
       }
@@ -153,26 +108,15 @@ export class RagdollBuilder {
 
       if (buildId === this.currentBuildId) {
         if (!buildFailed && joints.size > 0) {
-          // Allow joints to settle for a few internal simulation steps before enabling stepping
           try {
             const eq = this.physicsEngine.getEventQueue();
             for (let i = 0; i < 3; i++) {
-              try {
-                this.world.step(eq);
-              } catch (err) {
-                Logger.warn('RagdollBuilder: settle step failed safely caught', err);
-                break;
-              }
+              this.world.step(eq);
             }
-            // After settling, zero velocities to reduce initial impulse
             joints.forEach((j) => {
-              try {
-                if (j.rigidBody && j.rigidBody.isValid()) {
-                  j.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-                  j.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
-                }
-              } catch (e) {
-                // ignore per-body failures
+              if (j.rigidBody && j.rigidBody.isValid()) {
+                j.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+                j.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
               }
             });
           } catch (e) {
@@ -180,6 +124,7 @@ export class RagdollBuilder {
           }
 
           this.joints = joints;
+          (window as any).__SYNTHIA_JOINTS_COUNT__ = joints.size;
           this.physicsEngine.setReady(true);
         } else {
           this.physicsEngine.setReady(false);
@@ -187,7 +132,6 @@ export class RagdollBuilder {
       }
       return joints;
     } finally {
-      // Release memory lock safely
       if (buildId === this.currentBuildId) {
         this.physicsEngine.setMutating(false);
       }
@@ -196,16 +140,41 @@ export class RagdollBuilder {
 
   public applyJointTargets(targets: Record<string, number | [number, number, number]>): void {
     this.joints.forEach((joint, name) => {
-      if (!joint.rigidBody || !joint.rigidBody.isValid()) return;
+      if (!joint.impulseJoint || !joint.impulseJoint.isValid()) return;
       const target = targets[name];
       if (target === undefined) return;
 
-      if (typeof target === 'number') {
-        const impulse = { x: 0, y: target * 0.1, z: 0 };
-        joint.rigidBody.applyImpulse(impulse, true);
-      } else if (Array.isArray(target)) {
-        const impulse = { x: target[0] * 0.1, y: target[1] * 0.1, z: target[2] * 0.1 };
-        joint.rigidBody.applyImpulse(impulse, true);
+      const stiffness = joint.config.kp || 150;
+      const damping = joint.config.kd || 12;
+
+      if (joint.impulseJoint.isSpherical()) {
+        const sJoint = joint.impulseJoint as RAPIER.SphericalImpulseJoint;
+        if (Array.isArray(target) && target.length === 3) {
+          const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(target[0], target[1], target[2]));
+          sJoint.configureMotorPosition({ x: q.x, y: q.y, z: q.z, w: q.w }, stiffness, damping);
+        }
+      } else if (joint.impulseJoint.isRevolute()) {
+        const rJoint = joint.impulseJoint as RAPIER.RevoluteImpulseJoint;
+        if (typeof target === 'number') {
+          rJoint.configureMotorPosition(target, stiffness, damping);
+        }
+      }
+    });
+  }
+
+  public setMode(mode: 'rigid' | 'ragdoll'): void {
+    this.joints.forEach(joint => {
+      if (!joint.impulseJoint || !joint.impulseJoint.isValid()) return;
+      const stiffness = mode === 'rigid' ? (joint.config.kp || 150) : 0;
+      const damping = mode === 'rigid' ? (joint.config.kd || 12) : 5;
+
+      const type = (joint.impulseJoint as any).type();
+      if (type === RAPIER.JointType.Spherical) {
+        const sJoint = joint.impulseJoint as RAPIER.SphericalImpulseJoint;
+        sJoint.configureMotorPosition({ x: 0, y: 0, z: 0, w: 1 }, stiffness, damping);
+      } else if (type === RAPIER.JointType.Revolute) {
+        const rJoint = joint.impulseJoint as RAPIER.RevoluteImpulseJoint;
+        rJoint.configureMotorPosition(0, stiffness, damping);
       }
     });
   }
@@ -231,43 +200,13 @@ export class RagdollBuilder {
 
         const t = joint.rigidBody.translation();
         const r = joint.rigidBody.rotation();
-        const pos = { x: t.x, y: t.y, z: t.z };
-        const rot = { x: r.x, y: r.y, z: r.z, w: r.w };
 
-        joint.mesh.position.set(pos.x, pos.y, pos.z);
-        joint.mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
-
-        if (joint.parent && joint.boneMesh && joint.parent.rigidBody?.isValid()) {
-          const pt = joint.parent.rigidBody.translation();
-          const parentPos = { x: pt.x, y: pt.y, z: pt.z };
-
-          const start = new THREE.Vector3(parentPos.x, parentPos.y, parentPos.z);
-          const end = new THREE.Vector3(pos.x, pos.y, pos.z);
-
-          const direction = new THREE.Vector3().subVectors(end, start);
-          const length = direction.length();
-
-          joint.boneMesh.position.copy(start).add(direction.clone().multiplyScalar(0.5));
-          joint.boneMesh.quaternion.setFromUnitVectors(
-            new THREE.Vector3(0, 1, 0),
-            direction.clone().normalize()
-          );
-          joint.boneMesh.scale.set(1, length / 0.1, 1); 
-        }
+        joint.mesh.position.set(t.x, t.y, t.z);
+        joint.mesh.quaternion.set(r.x, r.y, r.z, r.w);
       });
     } catch (error) {
       Logger.error('RagdollBuilder: Failed to sync visuals', error);
     }
-  }
-
-  public resetToSpawn(spawnPoint: THREE.Vector3): void {
-    this.joints.forEach((joint) => {
-      if (!joint.rigidBody || !joint.rigidBody.isValid()) return;
-      joint.rigidBody.setTranslation({ x: spawnPoint.x, y: spawnPoint.y, z: spawnPoint.z }, true);
-      joint.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      joint.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    });
-    this.syncVisuals();
   }
 
   public cleanup(): void {
@@ -275,12 +214,6 @@ export class RagdollBuilder {
       this.scene.remove(joint.mesh);
       joint.mesh.geometry.dispose();
       (joint.mesh.material as THREE.Material).dispose();
-
-      if (joint.boneMesh) {
-        this.scene.remove(joint.boneMesh);
-        joint.boneMesh.geometry.dispose();
-        (joint.boneMesh.material as THREE.Material).dispose();
-      }
 
       try {
         if (joint.rigidBody && joint.rigidBody.isValid()) {
@@ -299,71 +232,121 @@ export class RagdollBuilder {
     spawnPoint: THREE.Vector3
   ): RagdollJoint {
     const parent = config.parent ? existingJoints.get(config.parent) : undefined;
+    const offset = new THREE.Vector3(...config.offset);
 
-    if (config.parent && !parent) {
-      throw new Error(`Parent joint '${config.parent}' was declared but could not be found in active memory elements.`);
+    // World position of the joint itself
+    const jointWorldPos = parent
+      ? this.getJointWorldPosition(parent).add(offset)
+      : spawnPoint.clone().add(offset);
+
+    // For root, we create a kinematic body at the joint position
+    if (config.name === 'root') {
+      const rbDesc = RAPIER.RigidBodyDesc.kinematicPositionBased()
+        .setTranslation(jointWorldPos.x, jointWorldPos.y, jointWorldPos.z);
+      const rigidBody = this.world.createRigidBody(rbDesc);
+      const colDesc = RAPIER.ColliderDesc.ball(0.02)
+        .setCollisionGroups(getCollisionMask(RAGDOLL_GROUP, ENVIRONMENT_GROUP));
+      const collider = this.world.createCollider(colDesc, rigidBody);
+
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.02),
+        new THREE.MeshStandardMaterial({ color: 0xff0000 })
+      );
+      this.scene.add(mesh);
+      mesh.position.copy(jointWorldPos);
+
+      return { config, rigidBody, collider, mesh, parent };
     }
 
-    const rbDesc = config.name === 'root'
-      ? RAPIER.RigidBodyDesc.kinematicPositionBased()
-      : RAPIER.RigidBodyDesc.dynamic()
-          .setLinearDamping(0.8)
-          .setAngularDamping(0.8);
+    // Every other joint represents a BONE extending from parent joint to this joint
+    const parentJointPos = parent ? this.getJointWorldPosition(parent) : spawnPoint;
+    const boneVec = new THREE.Vector3().subVectors(jointWorldPos, parentJointPos);
+    const boneLen = boneVec.length();
+    const boneCenter = new THREE.Vector3().addVectors(parentJointPos, jointWorldPos).multiplyScalar(0.5);
 
-    const position = spawnPoint.clone();
-    if (parent) {
-      position.copy(parent.mesh.position).add(this.getJointOffset(config.name));
-    }
+    const rbDesc = RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(boneCenter.x, boneCenter.y, boneCenter.z)
+      .setLinearDamping(0.8)
+      .setAngularDamping(0.8);
 
-    rbDesc.setTranslation(position.x, position.y, position.z);
     const rigidBody = this.world.createRigidBody(rbDesc);
 
-    const ALL = 0xFFFFFFFF >>> 0;
-    const filter = ALL ^ this.currentBuildMask;
-    const colDesc = RAPIER.ColliderDesc.ball(0.03)
-      .setCollisionGroups(this.currentBuildMask, filter);
-    const collider = this.world.createCollider(colDesc, rigidBody);
-    try {
-      // Ensure collision events are enabled for external interactions
-      (collider as any).setActiveEvents?.(RAPIER.ActiveEvents.COLLISION_EVENTS);
-    } catch (e) {
-      // ignore if API differs
-    }
+    const thickness = config.category === 'extremity' ? 0.005 : 0.015;
+    // Rapier capsules are along Y axis by default, halfHeight is half the distance between centers of hemispherical ends
+    const halfHeight = Math.max(0.01, (boneLen / 2) - thickness);
+    const colDesc = RAPIER.ColliderDesc.capsule(halfHeight, thickness)
+      .setCollisionGroups(getCollisionMask(RAGDOLL_GROUP, ENVIRONMENT_GROUP));
 
-    const sphereGeo = new THREE.SphereGeometry(0.03);
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-    const mesh = new THREE.Mesh(sphereGeo, material);
+    // Rotate collider to align with bone direction
+    const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), boneVec.clone().normalize());
+    colDesc.setRotation(quaternion);
+
+    const collider = this.world.createCollider(colDesc, rigidBody);
+
+    const meshGeo = new THREE.CapsuleGeometry(thickness, Math.max(0.001, boneLen - 2 * thickness), 4, 8);
+    const meshMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    const mesh = new THREE.Mesh(meshGeo, meshMat);
+    mesh.quaternion.copy(quaternion);
+    mesh.position.copy(boneCenter);
     this.scene.add(mesh);
 
-    let boneMesh: THREE.Mesh | undefined;
+    let impulseJoint: RAPIER.ImpulseJoint | undefined;
+
     if (parent) {
-      const thickness = config.category === 'extremity' ? 0.005 : 0.015;
-      const boneGeo = new THREE.CapsuleGeometry(thickness, 0.1); 
-      boneMesh = new THREE.Mesh(boneGeo, material);
-      this.scene.add(boneMesh);
+      // anchor1: offset from parent bone center to the joint
+      // anchor2: offset from current bone center to the joint
+      // The joint is at parentJointPos
+      const parentBoneCenter = parent.mesh.position;
+      const anchor1 = new THREE.Vector3().subVectors(parentJointPos, parentBoneCenter);
+      const anchor2 = new THREE.Vector3().subVectors(parentJointPos, boneCenter);
+
+      let jointData: RAPIER.JointData;
+      if (config.dof === 0) {
+        jointData = RAPIER.JointData.fixed(anchor1, anchor2, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0, w: 1 });
+      } else if (config.dof === 1) {
+        jointData = RAPIER.JointData.revolute(anchor1, anchor2, { x: 1, y: 0, z: 0 });
+      } else {
+        jointData = RAPIER.JointData.spherical(anchor1, anchor2);
+      }
+
+      impulseJoint = this.world.createImpulseJoint(jointData, parent.rigidBody, rigidBody, true);
+
+      if (config.dof > 0) {
+        const stiffness = config.kp || 150;
+        const damping = config.kd || 12;
+
+        const type = (impulseJoint as any).type();
+        if (type === RAPIER.JointType.Spherical) {
+          const joint = impulseJoint as RAPIER.SphericalImpulseJoint;
+          joint.configureMotorPosition({ x: 0, y: 0, z: 0, w: 1 }, stiffness, damping);
+        } else if (type === RAPIER.JointType.Revolute) {
+          const joint = impulseJoint as RAPIER.RevoluteImpulseJoint;
+          joint.configureMotorPosition(0, stiffness, damping);
+        }
+      }
     }
 
-    if (parent && config.dof > 0) {
-      if (!parent.rigidBody || !rigidBody) {
-        throw new Error(`Bodies not instantiated fully yet.`);
-      }
-      if (parent.rigidBody === rigidBody) {
-        throw new Error(`Body A and Body B are pointing to the exact same memory handle.`);
-      }
-
-      const parentAnchor = {
-        x: position.x - parent.mesh.position.x,
-        y: position.y - parent.mesh.position.y,
-        z: position.z - parent.mesh.position.z,
-      };
-      const childAnchor = { x: 0, y: 0, z: 0 };
-
-      const jointParams = RAPIER.JointData.spherical(parentAnchor, childAnchor);
-      this.world.createImpulseJoint(jointParams, parent.rigidBody, rigidBody, true);
-    }
-
-    return { config, rigidBody, collider, mesh, boneMesh, parent };
+    return { config, rigidBody, collider, mesh, impulseJoint, parent };
   }
-  private getJointOffset(name: string): THREE.Vector3 {
-    return JOINT_OFFSETS[name] ? JOINT_OFFSETS[name].clone() : new THREE.Vector3(0, 0.1, 0);
-  }}
+
+  private getJointWorldPosition(joint: RagdollJoint): THREE.Vector3 {
+    // A joint's world position is at the END of its bone
+    // For root, it's just the body position
+    if (joint.config.name === 'root') {
+      const t = joint.rigidBody.translation();
+      return new THREE.Vector3(t.x, t.y, t.z);
+    }
+
+    // For others, the bone extends from parent joint to this joint.
+    // The rigid body is at the center of the bone.
+    // jointPos = boneCenter + boneVec/2
+    const t = joint.rigidBody.translation();
+    const r = joint.rigidBody.rotation();
+    const boneCenter = new THREE.Vector3(t.x, t.y, t.z);
+    const boneDir = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+
+    // We need the bone length. We can get it from config.offset
+    const boneLen = new THREE.Vector3(...joint.config.offset).length();
+    return boneCenter.add(boneDir.multiplyScalar(boneLen / 2));
+  }
+}

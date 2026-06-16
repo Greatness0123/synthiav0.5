@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ObjectPreset, OBJECT_PRESETS } from '../../constants/objectPresets';
+import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
 import { AudioEngine } from './AudioEngine';
 
 export interface WorldObject {
@@ -79,6 +80,10 @@ export class ObjectManager {
     collider.setFriction(preset.friction);
     collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 
+    // Environment objects belong to ENVIRONMENT_GROUP and collide with RAGDOLL and ENVIRONMENT
+    const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
+    collider.setCollisionGroups(collisionMask);
+
     const worldObject: WorldObject = {
       id,
       preset,
@@ -126,6 +131,10 @@ export class ObjectManager {
       colDesc.setTranslation(xOffset, yOffset, zOffset);
       colDesc.setSensor(true);
       colDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+
+      const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
+      colDesc.setCollisionGroups(collisionMask);
+
       const collider = this.world.createCollider(colDesc, rigidBody);
 
       // Store note on collider for retrieval during contact

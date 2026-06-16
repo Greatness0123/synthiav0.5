@@ -168,6 +168,12 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   }, [worldStore.gravity]);
 
   useEffect(() => {
+    if (ragdollBuilderRef.current) {
+      ragdollBuilderRef.current.setMode(worldStore.bodyMode);
+    }
+  }, [worldStore.bodyMode]);
+
+  useEffect(() => {
     if (!isReady || !ragdollBuilderRef.current) return;
 
     const build = async () => {
