@@ -70,19 +70,14 @@ const createJoint = (
 // Humanoid Joints Generation
 const humanoidJoints: JointConfig[] = [
   createJoint('root', undefined, [0, 0, 0], 0),
-  createJoint('pelvis', 'root', [0, 0.25, 0], 3),
+  createJoint('pelvis', 'root', [0, 0.95, 0], 3, [], [0,0,0], 200, 20),
 
   // Spine
-  createJoint('lumbar_1', 'pelvis', [0, 0.12, 0], 3),
-  createJoint('spine', 'lumbar_1', [0, 0.12, 0], 3),
-  createJoint('lumbar_3', 'spine', [0, 0.12, 0], 3),
-  createJoint('thoracic_1', 'lumbar_3', [0, 0.12, 0], 3),
-  createJoint('chest', 'thoracic_1', [0, 0.12, 0], 3),
-  createJoint('thoracic_3', 'chest', [0, 0.08, 0], 3),
-  createJoint('thoracic_4', 'thoracic_3', [0, 0.08, 0], 3),
-  createJoint('cervical_1', 'thoracic_4', [0, 0.08, 0], 3),
-  createJoint('neck', 'cervical_1', [0, 0.06, 0], 3),
-  createJoint('head', 'neck', [0, 0.18, 0], 3),
+  createJoint('lumbar_1', 'pelvis', [0, 0.1, 0], 3, [], [0,0,0], 200, 20),
+  createJoint('spine', 'lumbar_1', [0, 0.1, 0], 3, [], [0,0,0], 200, 20),
+  createJoint('chest', 'spine', [0, 0.15, 0], 3, [], [0,0,0], 200, 20),
+  createJoint('neck', 'chest', [0, 0.15, 0], 3, [], [0,0,0], 100, 10),
+  createJoint('head', 'neck', [0, 0.12, 0], 3, [], [0,0,0], 100, 10),
 ];
 
 // Add Arms and Legs
@@ -91,40 +86,14 @@ const humanoidJoints: JointConfig[] = [
   const mult = side === 'left' ? -1 : 1;
 
   // Arms
-  humanoidJoints.push(createJoint(`${prefix}clavicle`, 'thoracic_4', [mult * 0.1, 0, 0], 1));
-  humanoidJoints.push(createJoint(`${prefix}shoulder`, `${prefix}clavicle`, [mult * 0.15, 0, 0], 3));
-  humanoidJoints.push(createJoint(`${prefix}elbow`, `${prefix}shoulder`, [mult * 0.18, -0.12, 0], 2));
-  humanoidJoints.push(createJoint(`${prefix}forearm_rotation`, `${prefix}elbow`, [mult * 0.15, -0.18, 0], 1));
-  humanoidJoints.push(createJoint(`${prefix}wrist`, `${prefix}forearm_rotation`, [mult * 0.1, -0.25, 0], 2));
-
-  // Fingers
-  ['thumb', 'index', 'middle', 'ring', 'pinky'].forEach((finger, idx) => {
-    const fOffset = (idx - 2) * 0.01;
-    humanoidJoints.push(createJoint(`${prefix}${finger}_mcp`, `${prefix}wrist`, [mult * 0.02, -0.05, fOffset], 2));
-    if (finger === 'thumb') {
-      humanoidJoints.push(createJoint(`${prefix}thumb_ip`, `${prefix}thumb_mcp`, [mult * 0.01, -0.03, 0], 1));
-    } else {
-      humanoidJoints.push(createJoint(`${prefix}${finger}_pip`, `${prefix}${finger}_mcp`, [0, -0.03, 0], 1));
-      humanoidJoints.push(createJoint(`${prefix}${finger}_dip`, `${prefix}${finger}_pip`, [0, -0.02, 0], 1));
-    }
-  });
+  humanoidJoints.push(createJoint(`${prefix}shoulder`, 'chest', [mult * 0.18, 0, 0], 3, [], [0, 0, mult * 0.1], 150, 15));
+  humanoidJoints.push(createJoint(`${prefix}elbow`, `${prefix}shoulder`, [0, -0.28, 0], 1, [[0, Math.PI * 0.8]], [0.1], 150, 15));
+  humanoidJoints.push(createJoint(`${prefix}wrist`, `${prefix}elbow`, [0, -0.25, 0], 2, [], [0,0], 100, 10));
 
   // Legs
-  humanoidJoints.push(createJoint(`${prefix}hip`, 'pelvis', [mult * 0.1, -0.15, 0], 3));
-  humanoidJoints.push(createJoint(`${prefix}knee`, `${prefix}hip`, [0, -0.33, 0], 1, [[0, Math.PI * 0.8]]));
-  humanoidJoints.push(createJoint(`${prefix}ankle`, `${prefix}knee`, [0, -0.22, 0], 2));
-  humanoidJoints.push(createJoint(`${prefix}subtalar`, `${prefix}ankle`, [0, -0.05, 0.05], 1));
-
-  // Toes
-  humanoidJoints.push(createJoint(`${prefix}bigtoe_mtp`, `${prefix}subtalar`, [mult * 0.02, -0.03, 0.04], 2));
-  humanoidJoints.push(createJoint(`${prefix}bigtoe_ip`, `${prefix}bigtoe_mtp`, [0, -0.02, 0.02], 1));
-
-  for (let i = 2; i <= 5; i++) {
-    const tOffset = (i - 3) * 0.015;
-    humanoidJoints.push(createJoint(`${prefix}toe${i}_mtp`, `${prefix}subtalar`, [tOffset, -0.03, 0.04], 2));
-    humanoidJoints.push(createJoint(`${prefix}toe${i}_pip`, `${prefix}toe${i}_mtp`, [0, -0.02, 0.02], 1));
-    humanoidJoints.push(createJoint(`${prefix}toe${i}_dip`, `${prefix}toe${i}_pip`, [0, -0.01, 0.01], 1));
-  }
+  humanoidJoints.push(createJoint(`${prefix}hip`, 'pelvis', [mult * 0.12, -0.05, 0], 3, [], [0,0,0], 250, 25));
+  humanoidJoints.push(createJoint(`${prefix}knee`, `${prefix}hip`, [0, -0.42, 0], 1, [[0, Math.PI * 0.8]], [0.05], 250, 25));
+  humanoidJoints.push(createJoint(`${prefix}ankle`, `${prefix}knee`, [0, -0.40, 0], 2, [], [0,0], 150, 15));
 });
 
 export const BODY_TYPE_CONFIGS: Record<string, BodyTypeConfig> = {
@@ -138,28 +107,28 @@ export const BODY_TYPE_CONFIGS: Record<string, BodyTypeConfig> = {
     name: 'Quadruped (A1)',
     joints: [
       createJoint('root', undefined, [0, 0, 0], 0),
-      createJoint('pelvis', 'root', [0, 0.3, 0], 3),
-      createJoint('spine_front', 'pelvis', [0, 0, 0.4], 3),
+      createJoint('pelvis', 'root', [0, 0.4, 0], 3, [], [0,0,0], 200, 20),
+      createJoint('spine_front', 'pelvis', [0, 0, 0.5], 3, [], [0,0,0], 200, 20),
 
       // Front left
-      createJoint('front_left_hip', 'spine_front', [-0.15, 0, 0.05], 3),
-      createJoint('front_left_knee', 'front_left_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]]),
-      createJoint('front_left_ankle', 'front_left_knee', [0, -0.2, 0], 2),
+      createJoint('front_left_hip', 'spine_front', [-0.15, 0, 0.05], 3, [], [0,0,0], 200, 20),
+      createJoint('front_left_knee', 'front_left_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]], [0.4], 200, 20),
+      createJoint('front_left_ankle', 'front_left_knee', [0, -0.2, 0], 2, [], [0,0], 100, 10),
 
       // Front right
-      createJoint('front_right_hip', 'spine_front', [0.15, 0, 0.05], 3),
-      createJoint('front_right_knee', 'front_right_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]]),
-      createJoint('front_right_ankle', 'front_right_knee', [0, -0.2, 0], 2),
+      createJoint('front_right_hip', 'spine_front', [0.15, 0, 0.05], 3, [], [0,0,0], 200, 20),
+      createJoint('front_right_knee', 'front_right_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]], [0.4], 200, 20),
+      createJoint('front_right_ankle', 'front_right_knee', [0, -0.2, 0], 2, [], [0,0], 100, 10),
 
       // Back left
-      createJoint('back_left_hip', 'pelvis', [-0.15, 0, -0.05], 3),
-      createJoint('back_left_knee', 'back_left_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]]),
-      createJoint('back_left_ankle', 'back_left_knee', [0, -0.2, 0], 2),
+      createJoint('back_left_hip', 'pelvis', [-0.15, 0, -0.05], 3, [], [0,0,0], 200, 20),
+      createJoint('back_left_knee', 'back_left_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]], [0.4], 200, 20),
+      createJoint('back_left_ankle', 'back_left_knee', [0, -0.2, 0], 2, [], [0,0], 100, 10),
 
       // Back right
-      createJoint('back_right_hip', 'pelvis', [0.15, 0, -0.05], 3),
-      createJoint('back_right_knee', 'back_right_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]]),
-      createJoint('back_right_ankle', 'back_right_knee', [0, -0.2, 0], 2),
+      createJoint('back_right_hip', 'pelvis', [0.15, 0, -0.05], 3, [], [0,0,0], 200, 20),
+      createJoint('back_right_knee', 'back_right_hip', [0, -0.2, 0], 1, [[0, Math.PI * 0.9]], [0.4], 200, 20),
+      createJoint('back_right_ankle', 'back_right_knee', [0, -0.2, 0], 2, [], [0,0], 100, 10),
     ]
   },
   robotic_arm: {
@@ -167,12 +136,12 @@ export const BODY_TYPE_CONFIGS: Record<string, BodyTypeConfig> = {
     name: 'Robotic Arm (6-DOF)',
     joints: [
       createJoint('root', undefined, [0, 0, 0], 0),
-      createJoint('base', 'root', [0, 0.1, 0], 1),
-      createJoint('shoulder', 'base', [0, 0.2, 0], 3),
-      createJoint('elbow', 'shoulder', [0, 0.3, 0], 2),
-      createJoint('wrist_1', 'elbow', [0, 0.3, 0], 2),
-      createJoint('wrist_2', 'wrist_1', [0, 0.1, 0], 2),
-      createJoint('end_effector', 'wrist_2', [0, 0.05, 0], 0),
+      createJoint('base', 'root', [0, 0.1, 0], 1, [], [0], 300, 30),
+      createJoint('shoulder', 'base', [0, 0.2, 0], 3, [], [0,0,0], 300, 30),
+      createJoint('elbow', 'shoulder', [0, 0.3, 0], 2, [], [0,0], 200, 20),
+      createJoint('wrist_1', 'elbow', [0, 0.3, 0], 2, [], [0,0], 100, 10),
+      createJoint('wrist_2', 'wrist_1', [0, 0.1, 0], 2, [], [0,0], 100, 10),
+      createJoint('hand', 'wrist_2', [0, 0.05, 0], 0),
     ]
   },
   custom: {
