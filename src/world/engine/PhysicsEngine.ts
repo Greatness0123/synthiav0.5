@@ -4,6 +4,7 @@
 
 import RAPIER from '@dimforge/rapier3d-compat';
 import { logger as Logger } from '../../utils/logger';
+import { ENVIRONMENT_GROUP, RAGDOLL_GROUP, getCollisionMask } from '../../constants/physics';
 
 export class PhysicsEngine {
   private static rapierInitPromise: Promise<void> | null = null;
@@ -40,6 +41,18 @@ export class PhysicsEngine {
       await PhysicsEngine.ensureRapierInitialized();
       this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
       this.world.numSolverIterations = 16;
+
+      // Create a static ground plane
+      const groundRbDesc = RAPIER.RigidBodyDesc.fixed();
+      const groundRb = this.world.createRigidBody(groundRbDesc);
+      const groundColDesc = RAPIER.ColliderDesc.cuboid(1000, 0.1, 1000);
+      groundColDesc.setTranslation(0, -0.1, 0);
+
+      const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
+      groundColDesc.setCollisionGroups(collisionMask);
+
+      this.world.createCollider(groundColDesc, groundRb);
+
       this.eventQueue = new RAPIER.EventQueue(true);
       this.initialized = true;
       this.isPhysicsBroken = false;

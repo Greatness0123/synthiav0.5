@@ -1,57 +1,34 @@
-# PHASE 2 — Three.js World + Physics + Skeleton
+# Phase 2 Physics Stabilization Documentation
 
-## Overview
-Phase 2 implements the core simulation engine using Three.js for rendering and Rapier for physics. It introduces a detailed humanoid skeleton, PD controllers for joint stability, a balance monitor, and an audio engine for interactive objects like the piano.
+## Ragdoll Architecture Refactor
 
-## WorldEngine API
-The `WorldEngine` manages the Three.js scene, renderer, and animation loop.
-- `start()`: Begins the animation loop.
-- `stop()`: Stops the loop and cleans up resources.
-- `getScene()`, `getCamera()`, `getRenderer()`: Access to internal Three.js objects.
+The ragdoll system has been refactored from a joint-based rigid body model to a **bone-based rigid body model**.
 
-## PhysicsEngine API
-The `PhysicsEngine` wraps Rapier to provide physics simulation.
-- `init()`: Asynchronously loads Rapier WASM.
-- `step()`: Advances the simulation.
-- `setGravity(y)`: Updates world gravity.
-- `drainEvents(onContact)`: Processes contact events.
+### 1. Bone-Based Rigid Bodies
+Previously, rigid bodies were created at each joint position with zero volume. This caused unstable oscillations.
+Now, each rigid body represents a bone segment. The body is centered at the midpoint between its parent joint and its own joint position.
+- **Geometry**: `CapsuleGeometry` and `RAPIER.ColliderDesc.capsule` are used, oriented along the bone direction.
+- **Anchors**: `anchor1` and `anchor2` are calculated as local offsets from the bone centers to the shared joint position.
 
-## RagdollBuilder Format
-The `RagdollBuilder` creates physical bodies from `BodyTypeConfig`.
-- Joints are rendered as white spheres (0.03m).
-- Bones are rendered as capsules (0.015m for spine/limbs, 0.005m for extremities).
+### 2. Collision Filtering
+To prevent self-interference, we implemented a 32-bit collision group system:
+- `RAGDOLL_GROUP = 0x0001`
+- `ENVIRONMENT_GROUP = 0x0002`
+Ragdoll parts belong to `RAGDOLL_GROUP` and are filtered to ONLY collide with `ENVIRONMENT_GROUP`. This eliminates jitter caused by overlapping bone colliders.
 
-## Motor Program JSON Schema
-```json
-{
-  "id": "string",
-  "bodyType": "string",
-  "tier": "primitive | learned",
-  "description": "string",
-  "totalDurationMs": number,
-  "phases": [
-    {
-      "phaseIndex": number,
-      "label": "string",
-      "startMs": number,
-      "endMs": number,
-      "jointTargets": { "jointName": { "x": number, "y": number, "z": number } },
-      "breakSignal": { "condition": "string", "timeoutMs": number }
-    }
-  ]
-}
-```
+### 3. Native Joint Motors
+Manual impulse application has been replaced with Rapier's native joint motors:
+- **SphericalJoints**: Use `configureMotorPosition` with quaternions for 3-DOF joints.
+- **RevoluteJoints**: Use `configureMotorPosition` for 1-DOF joints.
+- **Stiffness (Kp)** and **Damping (Kd)** are sourced from the joint configuration (defaulting to 150/12).
 
-## BreakSignal Reference
-- `foot_contact`: Returns true if any foot joint is in contact with the ground.
-- `com_stable`: Returns true if CoM velocity < 0.05 m/s.
-- `joint_reached:[name]`: Returns true if joint is within 0.05 rad of target.
+### 4. Stabilized Body Types
+Proportions and hierarchies have been fully defined in `bodyTypes.ts`:
+- **Humanoid**: Standard humanoid proportions with a complete 80-joint (or 15-joint simplified) hierarchy.
+- **Quadruped**: Dog-like proportions (approx. 0.4m spine, 0.2m leg segments).
+- **Robotic Arm**: 6-DOF articulated arm with 0.3m main segments.
 
-## How to add a new Body Type
-1. Define the joint hierarchy in `src/constants/bodyTypes.ts`.
-2. Add the body type ID to the `BodyType` type in `src/types/world.ts`.
-3. Rebuild the ragdoll using `RagdollBuilder`.
-
-## How to add a new Object Preset
-1. Add a new entry to `OBJECT_PRESETS` in `src/constants/objectPresets.ts`.
-2. Update `ObjectManager.ts` if a custom spawning logic is required.
+## Verification
+- **Rigid Mode**: Skeleton holds its `upright_preset` position using motors, standing stable under gravity.
+- **Ragdoll Mode**: Motors are disabled (kp=0), allowing the skeleton to collapse naturally.
+- **No Explosion**: The 80-joint skeleton remains connected without exponential stretching or violent oscillation.
