@@ -8,6 +8,7 @@ import { PhysicsEngine } from "../engine/PhysicsEngine";
 import { AudioEngine } from "../engine/AudioEngine";
 import { ObjectManager } from "../engine/ObjectManager";
 import { RagdollBuilder } from "../engine/RagdollBuilder";
+import { ModelRigBinder } from "../engine/ModelRigBinder";
 import { BODY_TYPE_CONFIGS } from "../../constants/bodyTypes";
 import { useWorldStore } from "../../store/worldStore";
 import { useAgentStore } from "../../store/agentStore";
@@ -25,6 +26,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const objectManagerRef = useRef<ObjectManager | null>(null);
   const ragdollBuilderRef = useRef<RagdollBuilder | null>(null);
+  const modelRigBinderRef = useRef<ModelRigBinder | null>(null);
 
   const worldStore = useWorldStore();
   const agentStore = useAgentStore();
@@ -104,10 +106,17 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         );
         ragdollBuilderRef.current = ragdollBuilder;
 
+        const modelRigBinder = new ModelRigBinder(
+          physicsEngine,
+          worldEngine.getScene()
+        );
+        modelRigBinderRef.current = modelRigBinder;
+
         Logger.info("useWorld: Starting animation loop...");
         worldEngineRef.current.start(() => {
           const physics = physicsEngineRef.current;
           const ragdoll = ragdollBuilderRef.current;
+          const modelBinder = modelRigBinderRef.current;
 
           // ABORT IMMEDIATELY IF RAGDOLL IS BUILDING/REBUILDING
           if (!physics || physics.isStepping || physics.isMutating) {
@@ -123,7 +132,26 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
             }
           }
 
-          if (ragdoll) {
+          if (worldStore.bodyType === 'humanoid' && modelBinder) {
+            try {
+              modelBinder.syncVisuals();
+              const state = modelBinder.getJointState();
+              lastJointStateRef.current = state;
+
+              const headTransform = modelBinder.getHeadTransform();
+              if (headTransform) {
+                const headMatrix = new THREE.Matrix4().compose(
+                  headTransform.position,
+                  headTransform.quaternion,
+                  new THREE.Vector3(1, 1, 1)
+                );
+                // Forward is +Z in Mixamo head convention
+                worldEngineRef.current?.getCameraManager().update(headMatrix, headTransform.position);
+              }
+            } catch (error) {
+              console.warn('ModelRigBinder sync failed:', error);
+            }
+          } else if (ragdoll) {
             try {
               ragdoll.syncVisuals();
               const state = ragdoll.getJointState();
@@ -168,26 +196,50 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   }, [worldStore.gravity]);
 
   useEffect(() => {
-    if (ragdollBuilderRef.current) {
+    if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
+      modelRigBinderRef.current.setMode(worldStore.bodyMode);
+    } else if (ragdollBuilderRef.current) {
       ragdollBuilderRef.current.setMode(worldStore.bodyMode);
     }
-  }, [worldStore.bodyMode]);
+  }, [worldStore.bodyMode, worldStore.bodyType]);
 
   useEffect(() => {
-    if (!isReady || !ragdollBuilderRef.current) return;
+    const handlePush = (e: any) => {
+      const { partName, impulse } = e.detail;
+      if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
+        modelRigBinderRef.current.push(partName, new THREE.Vector3(impulse.x, impulse.y, impulse.z));
+      } else if (ragdollBuilderRef.current) {
+        ragdollBuilderRef.current.push(partName, new THREE.Vector3(impulse.x, impulse.y, impulse.z));
+      }
+    };
+
+    window.addEventListener('synthia:push', handlePush);
+    return () => window.removeEventListener('synthia:push', handlePush);
+  }, [worldStore.bodyType]);
+
+  useEffect(() => {
+    if (!isReady) return;
 
     const build = async () => {
-      const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
-      if (config) {
-        await ragdollBuilderRef.current?.build(
-          config,
-          new THREE.Vector3(
-            worldStore.spawnPoint.x,
-            worldStore.spawnPoint.y,
-            worldStore.spawnPoint.z,
-          ),
-          worldStore.simplifiedSkeleton,
-        );
+      const spawnPoint = new THREE.Vector3(
+        worldStore.spawnPoint.x,
+        worldStore.spawnPoint.y,
+        worldStore.spawnPoint.z
+      );
+
+      if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
+        ragdollBuilderRef.current?.cleanup();
+        await modelRigBinderRef.current.loadAndBind(spawnPoint);
+      } else if (ragdollBuilderRef.current) {
+        modelRigBinderRef.current?.cleanup();
+        const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
+        if (config) {
+          await ragdollBuilderRef.current.build(
+            config,
+            spawnPoint,
+            worldStore.simplifiedSkeleton,
+          );
+        }
       }
     };
 
@@ -235,10 +287,17 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     spawnObject: (presetId: string, pos: THREE.Vector3) =>
       objectManagerRef.current?.spawnObject(presetId, pos),
     deleteObject: (id: string) => objectManagerRef.current?.deleteObject(id),
+    push: (partName: string, impulse: THREE.Vector3) => {
+      if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
+        modelRigBinderRef.current.push(partName, impulse);
+      } else if (ragdollBuilderRef.current) {
+        ragdollBuilderRef.current.push(partName, impulse);
+      }
+    },
     captureWorldState: async () => {
       if (
         !worldEngineRef.current ||
-        !ragdollBuilderRef.current ||
+        (!ragdollBuilderRef.current && !modelRigBinderRef.current) ||
         !audioEngineRef.current
       )
         return null;

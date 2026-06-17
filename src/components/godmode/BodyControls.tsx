@@ -19,19 +19,26 @@ export const BodyControls: React.FC = () => {
 
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-2">
-          {Object.values(BODY_TYPE_CONFIGS).map((config) => (
-            <button
-              key={config.id}
-              onClick={() => setBodyType(config.id as BodyType)}
-              className={`text-left px-3 py-2 rounded-btn text-xs border transition-all ${
-                bodyType === config.id
-                  ? "border-accent-blue bg-accent-blue/5 text-text-primary"
-                  : "border-border text-text-tertiary hover:border-text-tertiary"
-              }`}
-            >
-              {config.name}
-            </button>
-          ))}
+          {Object.values(BODY_TYPE_CONFIGS).map((config) => {
+            const isDisabled = config.id !== 'humanoid';
+            return (
+              <button
+                key={config.id}
+                disabled={isDisabled}
+                title={isDisabled ? "Coming in a future update" : undefined}
+                onClick={() => setBodyType(config.id as BodyType)}
+                className={`text-left px-3 py-2 rounded-btn text-xs border transition-all ${
+                  bodyType === config.id
+                    ? "border-accent-blue bg-accent-blue/5 text-text-primary"
+                    : isDisabled
+                      ? "border-border text-text-tertiary/40 cursor-not-allowed"
+                      : "border-border text-text-tertiary hover:border-text-tertiary"
+                }`}
+              >
+                {config.name}
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex gap-2 p-1 bg-bg-elevated rounded-btn">
