@@ -10,8 +10,9 @@ import { logger as Logger } from '../../utils/logger';
 export type CameraMode = 'third_person' | 'first_person' | 'model_input';
 
 export class CameraManager {
-  private mainCamera: THREE.PerspectiveCamera;
-  private headCamera: THREE.PerspectiveCamera;
+  private thirdPersonCamera: THREE.PerspectiveCamera;
+  private firstPersonCamera: THREE.PerspectiveCamera;
+  private aiPerceptionCamera: THREE.PerspectiveCamera;
   private renderTarget: THREE.WebGLRenderTarget;
   private mode: CameraMode = 'third_person';
   private controls: OrbitControls;
@@ -23,18 +24,20 @@ export class CameraManager {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
 
-    this.mainCamera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
-    this.mainCamera.position.set(2, 2, 2);
+    this.thirdPersonCamera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
+    this.thirdPersonCamera.position.set(5, 2, 5);
 
-    this.headCamera = new THREE.PerspectiveCamera(90, 480 / 270, 0.01, 100);
+    this.firstPersonCamera = new THREE.PerspectiveCamera(90, width / height, 0.01, 100);
+    this.aiPerceptionCamera = new THREE.PerspectiveCamera(90, 480 / 270, 0.01, 100);
 
     this.renderTarget = new THREE.WebGLRenderTarget(480, 270);
 
-    this.controls = new OrbitControls(this.mainCamera, canvas);
+    this.controls = new OrbitControls(this.thirdPersonCamera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.05;
+    this.controls.target.set(0, 1, 0);
 
-    this.transformControls = new TransformControls(this.mainCamera, canvas);
+    this.transformControls = new TransformControls(this.thirdPersonCamera, canvas);
     scene.add(this.transformControls.getHelper());
 
     this.transformControls.addEventListener('dragging-changed', (event) => {
@@ -54,18 +57,22 @@ export class CameraManager {
       const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(headQuat);
       const camPos = headPos.clone().add(forward.multiplyScalar(0.15));
 
-      this.headCamera.position.copy(camPos);
-      this.headCamera.quaternion.copy(headQuat);
+      // PerspectiveCamera looks down -Z. Rotate 180 around Y to look down +Z.
+      const camQuat = headQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
 
-      if (this.mode === 'first_person') {
-        this.mainCamera.position.copy(headPos);
-        this.mainCamera.quaternion.copy(headQuat);
-      }
+      // Always update head-locked cameras
+      this.aiPerceptionCamera.position.copy(camPos);
+      this.aiPerceptionCamera.quaternion.copy(camQuat);
+
+      this.firstPersonCamera.position.copy(camPos);
+      this.firstPersonCamera.quaternion.copy(camQuat);
     }
 
     if (this.mode === 'third_person') {
       if (targetPos) {
-        this.controls.target.lerp(targetPos, 0.1);
+        if (isFinite(targetPos.x) && isFinite(targetPos.y) && isFinite(targetPos.z)) {
+          this.controls.target.lerp(targetPos, 0.1);
+        }
       }
       this.controls.update();
     }
@@ -74,7 +81,7 @@ export class CameraManager {
   public renderHeadCamera(scene: THREE.Scene): void {
     const currentRenderTarget = this.renderer.getRenderTarget();
     this.renderer.setRenderTarget(this.renderTarget);
-    this.renderer.render(scene, this.headCamera);
+    this.renderer.render(scene, this.aiPerceptionCamera);
     this.renderer.setRenderTarget(currentRenderTarget);
   }
 
@@ -85,8 +92,11 @@ export class CameraManager {
   }
 
   public handleResize(width: number, height: number): void {
-    this.mainCamera.aspect = width / height;
-    this.mainCamera.updateProjectionMatrix();
+    const aspect = width / height;
+    this.thirdPersonCamera.aspect = aspect;
+    this.thirdPersonCamera.updateProjectionMatrix();
+    this.firstPersonCamera.aspect = aspect;
+    this.firstPersonCamera.updateProjectionMatrix();
   }
 
   public attachTransform(object: THREE.Object3D | null): void {
@@ -98,7 +108,15 @@ export class CameraManager {
   }
 
   public getMainCamera(): THREE.PerspectiveCamera {
-    return this.mainCamera;
+    switch (this.mode) {
+      case 'first_person': return this.firstPersonCamera;
+      case 'model_input': return this.aiPerceptionCamera;
+      default: return this.thirdPersonCamera;
+    }
+  }
+
+  public getHeadCamera(): THREE.PerspectiveCamera {
+    return this.aiPerceptionCamera;
   }
 
   public getRenderTarget(): THREE.WebGLRenderTarget {

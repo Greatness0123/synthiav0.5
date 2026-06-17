@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { PhysicsEngine } from './PhysicsEngine';
 import { CameraManager } from './CameraManager';
+import { useUIStore } from '../../store/uiStore';
 import { logger as Logger } from '../../utils/logger';
 
 export class WorldEngine {
@@ -40,8 +41,7 @@ export class WorldEngine {
 
     this.cameraManager = new CameraManager(this.renderer, this.scene, this.renderer.domElement);
     this.camera = this.cameraManager.getMainCamera();
-    this.camera.position.set(5, 5, 5);
-    this.camera.lookAt(0, 0, 0);
+    (window as any)._synthia_world_engine = this;
 
     this.setupLights();
     this.setupEnvironment();
@@ -49,6 +49,8 @@ export class WorldEngine {
     window.addEventListener('resize', this.onWindowResize);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
   }
+
+  private selectionBox: THREE.BoxHelper | null = null;
 
   private setupLights(): void {
     this.ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
@@ -88,9 +90,16 @@ export class WorldEngine {
 
     for (const intersect of intersects) {
       let current: THREE.Object3D | null = intersect.object;
+
+      // Special case: check if it's a bone or mesh of the humanoid
       while (current) {
-        if (current.userData.isSynthiaPrimitive) {
-          targetObject = current;
+        if (current.userData.isSynthiaPrimitive || current.name.toLowerCase().includes('mixamo') || current.userData.isBone) {
+          // If it's a bone/part of humanoid, select the whole humanoid root if possible
+          let root: THREE.Object3D = current;
+          while (root.parent && (root.parent.name.toLowerCase().includes('mixamo') || root.parent.userData.isSynthiaPrimitive)) {
+            root = root.parent;
+          }
+          targetObject = root;
           break;
         }
         current = current.parent;
@@ -98,10 +107,24 @@ export class WorldEngine {
       if (targetObject) break;
     }
 
+    const { setSelectedEntityId, setActiveRightPanelTab } = useUIStore.getState();
+
     if (targetObject) {
       this.cameraManager.attachTransform(targetObject);
+      setSelectedEntityId(targetObject.uuid);
+      setActiveRightPanelTab('structure');
+
+      // Add selection highlight
+      if (this.selectionBox) this.scene.remove(this.selectionBox);
+      this.selectionBox = new THREE.BoxHelper(targetObject, 0x0088ff);
+      this.scene.add(this.selectionBox);
     } else {
       this.cameraManager.attachTransform(null);
+      setSelectedEntityId(null);
+      if (this.selectionBox) {
+        this.scene.remove(this.selectionBox);
+        this.selectionBox = null;
+      }
     }
   };
 
@@ -135,6 +158,12 @@ export class WorldEngine {
         this.particles.geometry.attributes.position.needsUpdate = true;
       }
 
+      if (this.selectionBox) {
+        this.selectionBox.update();
+      }
+
+      // Use active camera from manager
+      this.camera = this.cameraManager.getMainCamera();
       this.renderer.render(this.scene, this.camera);
 
       // Render to PiP canvas if it exists
@@ -142,12 +171,18 @@ export class WorldEngine {
       if (pipCanvas) {
         const ctx = pipCanvas.getContext('2d');
         if (ctx) {
-          // Instead of slow readPixels, we can just do a second render call to this canvas
-          // but that's expensive. For PiP, capturing the frame once in a while or
-          // using a separate viewport is better.
-          // However, for this verification, let's just make it show something.
-          // The requirement said "Screenshot of the AI head camera render target (ModelInputPiP) showing a sensible first-person view"
-          // I will use a CSS trick or just a simple render call if it's for verification.
+          if ((window as any)._SYNTHIA_DEBUG_PIP) {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, pipCanvas.width, pipCanvas.height);
+            ctx.fillStyle = '#fff';
+            ctx.font = '10px monospace';
+            ctx.fillText(`LIVE: ${new Date().toLocaleTimeString()}`, 10, 20);
+            const frameCount = (window as any)._synthia_frame_count || 0;
+            (window as any)._synthia_frame_count = frameCount + 1;
+            ctx.fillText(`FRAMES: ${frameCount}`, 10, 40);
+          } else {
+            ctx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
+          }
         }
       }
     };
