@@ -9,12 +9,17 @@ import { AgentStatus } from './components/agent/AgentStatus';
 import { ThoughtBank } from './components/agent/ThoughtBank';
 import { InjectionInput } from './components/agent/InjectionInput';
 import { MemoryViewer } from './components/agent/MemoryViewer';
+import { StructureViewer } from './components/agent/StructureViewer';
 import { GodModePanel } from './components/godmode/GodModePanel';
+import { useUIStore } from './store/uiStore';
+import { Brain, Database, Cube } from '@phosphor-icons/react';
 import { ExportModal } from './components/export/ExportModal';
 import { useEffect } from 'react';
 import * as Tone from 'tone';
 
 function App() {
+  const { activeRightPanelTab, setActiveRightPanelTab } = useUIStore();
+
   useEffect(() => {
     const resumeAudio = async () => {
       await Tone.start();
@@ -33,9 +38,38 @@ function App() {
       rightPanel={
         <div className="flex flex-col h-full overflow-hidden">
           <AgentStatus />
-          <ThoughtBank />
-          <InjectionInput />
-          <MemoryViewer />
+
+          <div className="flex border-b border-border bg-bg-elevated/20 p-1 gap-1">
+            {[
+              { id: 'thoughts', icon: Brain, label: 'Thoughts' },
+              { id: 'memories', icon: Database, label: 'Memories' },
+              { id: 'structure', icon: Cube, label: 'Structure' },
+            ].map(({ id, icon: Icon, label }) => (
+              <button
+                key={id}
+                onClick={() => setActiveRightPanelTab(id as any)}
+                className={`flex-1 flex items-center justify-center gap-2 py-1.5 rounded transition-all ${
+                  activeRightPanelTab === id
+                    ? 'bg-bg-panel text-accent-blue shadow-sm'
+                    : 'text-text-tertiary hover:text-text-secondary'
+                }`}
+              >
+                <Icon size={14} weight={activeRightPanelTab === id ? 'fill' : 'regular'} />
+                <span className="text-[10px] font-bold uppercase tracking-tighter">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-hidden flex flex-col">
+            {activeRightPanelTab === 'thoughts' && (
+              <>
+                <ThoughtBank />
+                <InjectionInput />
+              </>
+            )}
+            {activeRightPanelTab === 'structure' && <StructureViewer />}
+            {activeRightPanelTab === 'memories' && <MemoryViewer />}
+          </div>
         </div>
       }
     >

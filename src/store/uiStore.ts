@@ -5,14 +5,16 @@
 import { create } from 'zustand';
 
 interface UIState {
-  activeRightPanelTab: 'thoughts' | 'memories';
+  activeRightPanelTab: 'thoughts' | 'memories' | 'structure';
   exportModalOpen: boolean;
   objectSpawnerOpen: boolean;
   rehydrationModalOpen: boolean;
   exportProgress: number;
+  selectedEntityId: string | null;
 
   // Actions
-  setActiveRightPanelTab: (tab: 'thoughts' | 'memories') => void;
+  setActiveRightPanelTab: (tab: 'thoughts' | 'memories' | 'structure') => void;
+  setSelectedEntityId: (id: string | null) => void;
   setExportModalOpen: (open: boolean) => void;
   setObjectSpawnerOpen: (open: boolean) => void;
   setRehydrationModalOpen: (open: boolean) => void;
@@ -25,8 +27,10 @@ export const useUIStore = create<UIState>((set) => ({
   objectSpawnerOpen: false,
   rehydrationModalOpen: false,
   exportProgress: 0,
+  selectedEntityId: null,
 
   setActiveRightPanelTab: (activeRightPanelTab) => set({ activeRightPanelTab }),
+  setSelectedEntityId: (selectedEntityId) => set({ selectedEntityId }),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setObjectSpawnerOpen: (objectSpawnerOpen) => set({ objectSpawnerOpen }),
   setRehydrationModalOpen: (rehydrationModalOpen) => set({ rehydrationModalOpen }),

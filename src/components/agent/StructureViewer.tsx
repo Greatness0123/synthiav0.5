@@ -1,0 +1,140 @@
+import React, { useEffect, useState } from 'react';
+import { useUIStore } from '../../store/uiStore';
+import { useWorldStore } from '../../store/worldStore';
+import { Cube, Bone, Info } from '@phosphor-icons/react';
+import * as THREE from 'three';
+
+export const StructureViewer: React.FC = () => {
+  const { selectedEntityId } = useUIStore();
+  const [entityData, setEntityData] = useState<any>(null);
+
+  useEffect(() => {
+    if (!selectedEntityId) {
+      setEntityData(null);
+      return;
+    }
+
+    const interval = setInterval(() => {
+      const worldEngine = (window as any)._synthia_world_engine;
+      if (!worldEngine) return;
+
+      const scene = worldEngine.getScene();
+      let found: THREE.Object3D | null = null;
+      scene.traverse((obj: THREE.Object3D) => {
+        if (obj.uuid === selectedEntityId) {
+          found = obj;
+        }
+      });
+
+      if (found) {
+        const data: any = {
+          name: (found as THREE.Object3D).name || 'Unnamed Entity',
+          type: (found as THREE.Object3D).type,
+          position: (found as THREE.Object3D).position.clone(),
+          rotation: (found as THREE.Object3D).rotation.clone(),
+          isHumanoid: (found as THREE.Object3D).name.toLowerCase().includes('mixamo') || (found as THREE.Object3D).userData.isBone,
+          bones: []
+        };
+
+        if (data.isHumanoid) {
+          const bones: any[] = [];
+          (found as THREE.Object3D).traverse((child) => {
+            if ((child as any).isBone || child.name.toLowerCase().includes('mixamo')) {
+              bones.push({
+                name: child.name,
+                rotation: [
+                  THREE.MathUtils.radToDeg(child.rotation.x).toFixed(1),
+                  THREE.MathUtils.radToDeg(child.rotation.y).toFixed(1),
+                  THREE.MathUtils.radToDeg(child.rotation.z).toFixed(1)
+                ]
+              });
+            }
+          });
+          data.bones = bones;
+        } else {
+           data.physics = (found as THREE.Object3D).userData.physics || {
+             mass: 1.0,
+             friction: 0.5,
+             restitution: 0.3
+           };
+        }
+
+        setEntityData(data);
+      }
+    }, 100);
+
+    return () => clearInterval(interval);
+  }, [selectedEntityId]);
+
+  if (!selectedEntityId || !entityData) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-text-tertiary p-8 text-center">
+        <Cube size={48} weight="thin" className="mb-4 opacity-20" />
+        <p className="text-xs font-mono uppercase tracking-widest">No Entity Selected</p>
+        <p className="text-[10px] mt-2 leading-relaxed">Click an object in the world to view its structure and properties.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full overflow-hidden">
+      <div className="p-4 border-b border-border bg-bg-elevated/30">
+        <div className="flex items-center gap-2 mb-1">
+          {entityData.isHumanoid ? <Bone size={16} className="text-accent-blue" /> : <Cube size={16} className="text-accent-blue" />}
+          <h3 className="text-xs font-bold truncate uppercase tracking-tight">{entityData.name}</h3>
+        </div>
+        <p className="text-[10px] text-text-tertiary font-mono">UUID: {selectedEntityId.split('-')[0]}...</p>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <section>
+          <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
+            <Info size={12} /> Transform
+          </h4>
+          <div className="grid grid-cols-3 gap-2">
+            {['x', 'y', 'z'].map((axis) => (
+              <div key={axis} className="bg-bg-elevated p-1.5 rounded border border-border/50 text-center">
+                <div className="text-[8px] text-text-tertiary uppercase font-bold">{axis}</div>
+                <div className="text-[10px] font-mono">{(entityData.position as any)[axis].toFixed(2)}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {entityData.isHumanoid ? (
+          <section>
+             <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
+              <Bone size={12} /> Bone Hierarchy ({entityData.bones.length})
+            </h4>
+            <div className="space-y-1">
+              {entityData.bones.map((bone: any, i: number) => (
+                <div key={i} className="text-[9px] bg-bg-elevated/50 p-2 rounded border border-border/30 group hover:border-accent-blue/30 transition-colors">
+                  <div className="font-bold text-text-primary mb-1 truncate">{bone.name.replace('mixamorig', '')}</div>
+                  <div className="flex gap-2 text-text-tertiary font-mono">
+                    <span>{bone.rotation[0]}°</span>
+                    <span>{bone.rotation[1]}°</span>
+                    <span>{bone.rotation[2]}°</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section>
+            <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
+              <Cube size={12} /> Physics Properties
+            </h4>
+            <div className="space-y-2">
+              {Object.entries(entityData.physics || {}).map(([key, value]: [string, any]) => (
+                <div key={key} className="flex justify-between items-center bg-bg-elevated/50 p-2 rounded border border-border/30">
+                  <span className="text-[10px] text-text-tertiary uppercase font-bold">{key}</span>
+                  <span className="text-[10px] font-mono">{value.toFixed(2)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+};
