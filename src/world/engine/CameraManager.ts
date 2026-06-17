@@ -50,7 +50,11 @@ export class CameraManager {
       const headScale = new THREE.Vector3();
       headMatrix.decompose(headPos, headQuat, headScale);
 
-      this.headCamera.position.copy(headPos);
+      // Mixamo head convention: Forward is +Z. Offset forward.
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(headQuat);
+      const camPos = headPos.clone().add(forward.multiplyScalar(0.15));
+
+      this.headCamera.position.copy(camPos);
       this.headCamera.quaternion.copy(headQuat);
 
       if (this.mode === 'first_person') {

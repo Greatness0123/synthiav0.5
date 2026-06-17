@@ -61,6 +61,10 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     get().saveSession();
   },
   setBodyType: (bodyType) => {
+    if (bodyType !== 'humanoid') {
+      console.warn(`Body type ${bodyType} is currently disabled. Coming in a future update.`);
+      return;
+    }
     set({ bodyType });
     get().saveSession();
   },
