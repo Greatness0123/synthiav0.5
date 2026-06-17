@@ -315,7 +315,7 @@ export class RagdollBuilder {
 
       let jointData: RAPIER.JointData;
       if (config.dof === 0) {
-        jointData = RAPIER.JointData.fixed(anchor1, anchor2, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0, w: 1 });
+        jointData = RAPIER.JointData.fixed(anchor1, { x: 0, y: 0, z: 0, w: 1 }, anchor2, { x: 0, y: 0, z: 0, w: 1 });
       } else if (config.dof === 1) {
         jointData = RAPIER.JointData.revolute(anchor1, anchor2, { x: 1, y: 0, z: 0 });
       } else {
