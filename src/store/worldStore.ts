@@ -16,6 +16,7 @@ interface WorldState {
   cameraMode: CameraMode;
   godModeOpen: boolean;
   simplifiedSkeleton: boolean;
+  showDebugJoints: boolean;
   sessionName: string;
   lightState: 'day' | 'night';
   dayNightCycleMs: number;
@@ -26,6 +27,7 @@ interface WorldState {
   setBodyType: (type: BodyType) => void;
   setBodyMode: (mode: BodyMode) => void;
   setSimplifiedSkeleton: (simplified: boolean) => void;
+  setShowDebugJoints: (show: boolean) => void;
   setCameraMode: (mode: CameraMode) => void;
   setGodModeOpen: (open: boolean) => void;
   setLightState: (state: 'day' | 'night') => void;
@@ -48,6 +50,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   cameraMode: 'third_person',
   godModeOpen: false,
   simplifiedSkeleton: true,
+  showDebugJoints: false,
   sessionName: 'Default Session',
   lightState: 'day',
   dayNightCycleMs: 600000,
@@ -76,6 +79,10 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     set({ simplifiedSkeleton });
     get().saveSession();
   },
+  setShowDebugJoints: (showDebugJoints) => {
+    set({ showDebugJoints });
+    get().saveSession();
+  },
   setCameraMode: (cameraMode) => set({ cameraMode }),
   setGodModeOpen: (godModeOpen) => set({ godModeOpen }),
   setLightState: (lightState) => set({ lightState }),
@@ -99,6 +106,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       globalFriction: state.globalFriction,
       bodyType: state.bodyType,
       simplifiedSkeleton: state.simplifiedSkeleton,
+      showDebugJoints: state.showDebugJoints,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   },

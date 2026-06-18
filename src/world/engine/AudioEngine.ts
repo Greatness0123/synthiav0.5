@@ -8,6 +8,7 @@ import { logger as Logger } from '../../utils/logger';
 export class AudioEngine {
   private sampler: Tone.Sampler | null = null;
   private masterOutput: any = null;
+  private analyser: Tone.Analyser | null = null;
   private initialized = false;
 
   public async init(): Promise<void> {
@@ -21,6 +22,10 @@ export class AudioEngine {
 
     try {
       this.masterOutput = (Tone.getContext().rawContext as AudioContext).createMediaStreamDestination();
+
+      // Connect master output to an analyser for PCM extraction
+      this.analyser = new Tone.Analyser("waveform", 2048);
+      Tone.getDestination().connect(this.analyser);
       Tone.getDestination().connect(this.masterOutput);
 
       this.sampler = new Tone.Sampler({
@@ -74,9 +79,10 @@ export class AudioEngine {
   }
 
   public async getBuffer(): Promise<Float32Array | null> {
-    // In a real implementation, this would use a MediaRecorder or a ScriptProcessorNode
-    // to capture the last 500ms of PCM data from this.masterOutput.
-    // For now, we return a small empty buffer as a placeholder.
-    return new Float32Array(1024);
+    if (!this.initialized || !this.analyser) return null;
+
+    // Returns the current waveform buffer (last 2048 samples)
+    const data = this.analyser.getValue() as Float32Array;
+    return data;
   }
 }

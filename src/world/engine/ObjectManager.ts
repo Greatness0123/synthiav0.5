@@ -62,6 +62,31 @@ export class ObjectManager {
         geometry = new THREE.CylinderGeometry(0.5, 0.5, 1);
         colDesc = RAPIER.ColliderDesc.cylinder(0.5, 0.5);
         break;
+      case 'wedge':
+      case 'slope':
+      case 'ramp':
+        geometry = new THREE.BufferGeometry();
+        // Create a simple wedge
+        const vertices = new Float32Array([
+          -0.5, -0.5,  0.5, // 0: front-bottom-left
+           0.5, -0.5,  0.5, // 1: front-bottom-right
+          -0.5, -0.5, -0.5, // 2: back-bottom-left
+           0.5, -0.5, -0.5, // 3: back-bottom-right
+          -0.5,  0.5, -0.5, // 4: back-top-left
+           0.5,  0.5, -0.5  // 5: back-top-right
+        ]);
+        const indices = [
+          0, 1, 3, 0, 3, 2, // bottom
+          0, 1, 5, 0, 5, 4, // slope
+          2, 3, 5, 2, 5, 4, // back
+          0, 4, 2,          // left
+          1, 5, 3           // right
+        ];
+        geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+        colDesc = RAPIER.ColliderDesc.convexHull(vertices) || RAPIER.ColliderDesc.cuboid(0.5, 0.5, 0.5);
+        break;
       case 'cube':
       default:
         geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -193,6 +218,17 @@ export class ObjectManager {
 
   public getObjects(): Map<string, WorldObject> {
     return this.objects;
+  }
+
+  public syncVisuals() {
+    this.objects.forEach((obj) => {
+      if (obj.rigidBody && obj.rigidBody.isValid() && obj.preset.mass > 0) {
+        const pos = obj.rigidBody.translation();
+        const rot = obj.rigidBody.rotation();
+        obj.mesh.position.set(pos.x, pos.y, pos.z);
+        obj.mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+      }
+    });
   }
 
   /**

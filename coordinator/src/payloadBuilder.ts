@@ -27,6 +27,7 @@ export class PayloadBuilder {
       frame: worldState.frame || '',
       audio_pcm: worldState.audio?.pcm || '',
       joints: worldState.joints || {},
+      valid_joints: Object.keys(worldState.joints || {}),
       upright_preset: {}, // TODO: fetch from bodyType config
       heartbeat: worldState.heartbeat,
       light_state: worldState.lightState || 'day',
@@ -38,7 +39,7 @@ export class PayloadBuilder {
       relevant_memories: relevantMemories,
       recent_working_memories: recentWorkingMemories,
       known_skills: [],
-      pending_injection: pendingInjection,
+      pending_injection: pendingInjection || worldState.injected_thought || null,
       motor_program_library: [],
       directive_mode: directives.mode,
       agent_id: agentId,

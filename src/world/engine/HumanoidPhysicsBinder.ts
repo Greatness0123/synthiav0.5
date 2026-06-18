@@ -12,6 +12,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsEngine } from './PhysicsEngine';
 import { logger as Logger } from '../../utils/logger';
 import { synthiaToast } from '../../components/ui/Toast';
+import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
 
 interface BoneInfo {
   bone: THREE.Bone;
@@ -41,6 +42,10 @@ export class HumanoidPhysicsBinder {
   private currentDamping: number = 0;
   private gravity: number = -9.81;
   private friction: number = 0.5;
+
+  // Camera orientation vectors (bind pose)
+  private upVector: THREE.Vector3 = new THREE.Vector3(0, 1, 0);
+  private forwardVector: THREE.Vector3 = new THREE.Vector3(0, 0, 1);
 
   constructor(physicsEngine: PhysicsEngine, scene: THREE.Scene) {
     this.physicsEngine = physicsEngine;
@@ -105,6 +110,9 @@ export class HumanoidPhysicsBinder {
       // Extract bone positions in bind pose
       this.extractBonePositions();
 
+      // Calculate camera orientation vectors from bind pose
+      this.calculateCameraVectors();
+
       // Render debug spheres at bone positions
       this.renderDebugSpheres();
 
@@ -124,6 +132,44 @@ export class HumanoidPhysicsBinder {
   }
 
   /**
+   * Calculate camera up and forward vectors empirically from bind pose
+   */
+  private calculateCameraVectors(): void {
+    if (!this.skeleton) return;
+
+    let headPos: THREE.Vector3 | null = null;
+    let neckPos: THREE.Vector3 | null = null;
+    let leftArmPos: THREE.Vector3 | null = null;
+    let rightArmPos: THREE.Vector3 | null = null;
+
+    for (const bone of this.skeleton.bones) {
+      const name = bone.name.toLowerCase();
+      const worldPos = new THREE.Vector3();
+      bone.getWorldPosition(worldPos);
+
+      if (name.includes('head')) headPos = worldPos.clone();
+      if (name.includes('neck')) neckPos = worldPos.clone();
+      if (name.includes('leftarm') && !name.includes('forearm')) leftArmPos = worldPos.clone();
+      if (name.includes('rightarm') && !name.includes('forearm')) rightArmPos = worldPos.clone();
+    }
+
+    if (headPos && neckPos) {
+      this.upVector.subVectors(headPos, neckPos).normalize();
+    } else {
+      this.upVector.set(0, 1, 0);
+    }
+
+    if (leftArmPos && rightArmPos && headPos && neckPos) {
+      const armVec = new THREE.Vector3().subVectors(rightArmPos, leftArmPos).normalize();
+      this.forwardVector.crossVectors(armVec, this.upVector).normalize();
+    } else {
+      this.forwardVector.set(0, 0, 1);
+    }
+
+    Logger.info(`HumanoidPhysicsBinder: Calculated camera vectors - Up: [${this.upVector.x.toFixed(2)}, ${this.upVector.y.toFixed(2)}, ${this.upVector.z.toFixed(2)}], Forward: [${this.forwardVector.x.toFixed(2)}, ${this.forwardVector.y.toFixed(2)}, ${this.forwardVector.z.toFixed(2)}]`);
+  }
+
+  /**
    * Extract bone positions in bind pose
    */
   private extractBonePositions(): void {
@@ -140,20 +186,23 @@ export class HumanoidPhysicsBinder {
       const worldPos = new THREE.Vector3();
       bone.getWorldPosition(worldPos);
 
-      this.boneInfoMap.set(bone.name, {
+      // Canonical name: lower case, colons removed
+      const canonicalName = bone.name.toLowerCase().replace(/:/g, '');
+
+      this.boneInfoMap.set(canonicalName, {
         bone,
         worldPosition: worldPos.clone(),
-        name: bone.name,
+        name: canonicalName,
       });
     }
 
-    Logger.info(`HumanoidPhysicsBinder: Extracted ${this.boneInfoMap.size} non-terminal bones`);
+    Logger.info(`HumanoidPhysicsBinder: Extracted ${this.boneInfoMap.size} non-terminal bones. Canonical names: ${Array.from(this.boneInfoMap.keys()).join(', ')}`);
   }
 
   /**
    * Render debug spheres at each bone position
    */
-  private renderDebugSpheres(): void {
+  public renderDebugSpheres(show: boolean = false): void {
     this.debugSpheres.forEach(sphere => {
       this.scene.remove(sphere);
       (sphere.geometry as THREE.BufferGeometry).dispose();
@@ -161,12 +210,14 @@ export class HumanoidPhysicsBinder {
     });
     this.debugSpheres.clear();
 
+    if (!show) return;
+
     this.boneInfoMap.forEach((boneInfo, boneName) => {
-      const geometry = new THREE.SphereGeometry(0.05, 16, 16);
+      const geometry = new THREE.SphereGeometry(0.02, 8, 8);
       const material = new THREE.MeshStandardMaterial({
-        color: 0x00ff00,
-        emissive: 0x00aa00,
-        roughness: 0.5,
+        color: 0xaaaaaa,
+        transparent: true,
+        opacity: 0.5,
       });
 
       const sphere = new THREE.Mesh(geometry, material);
@@ -245,10 +296,6 @@ export class HumanoidPhysicsBinder {
           ? new THREE.Vector3().addVectors(pos, childWorldPos).multiplyScalar(0.5)
           : pos;
 
-        // Create capsule collider sizing (capsule extends along Y-axis by default in Rapier)
-        const capsuleHalfHeight = Math.max(0.01, (boneLength / 2) - 0.005);
-        const capsuleRadius = 0.012;
-
         // Create rotation quaternion to orient capsule along bone direction
         const quaternion = new THREE.Quaternion().setFromUnitVectors(
           new THREE.Vector3(0, 1, 0),
@@ -264,9 +311,28 @@ export class HumanoidPhysicsBinder {
 
         const rigidBody = this.world.createRigidBody(rbDesc);
 
-        // Create capsule collider (oriented along Y-axis by Rapier default, rotation handled by RB)
-        const colDesc = RAPIER.ColliderDesc.capsule(capsuleHalfHeight, capsuleRadius);
+        // Create collider
+        let colDesc: RAPIER.ColliderDesc;
+        const lowName = boneName.toLowerCase();
+
+        if (lowName.includes('foot') || lowName.includes('toe')) {
+          // Foot/Toe: Use BOX collider for stable support polygon
+          // Approx: 0.08m wide, 0.20m long, 0.04m tall
+          // Note: Box dimensions in Rapier are half-extents
+          colDesc = RAPIER.ColliderDesc.cuboid(0.04, 0.02, 0.10);
+        } else {
+          // Standard bones: Capsule
+          const capsuleHalfHeight = Math.max(0.01, (boneLength / 2) - 0.005);
+          const capsuleRadius = 0.012;
+          colDesc = RAPIER.ColliderDesc.capsule(capsuleHalfHeight, capsuleRadius);
+        }
+
         const collider = this.world.createCollider(colDesc, rigidBody);
+
+        // Set collision groups and properties
+        const collisionMask = getCollisionMask(RAGDOLL_GROUP, ENVIRONMENT_GROUP);
+        collider.setCollisionGroups(collisionMask);
+        collider.setFriction(this.friction);
 
         this.rigidBodies.set(boneName, rigidBody);
         this.colliders.set(boneName, collider);
@@ -547,9 +613,30 @@ export class HumanoidPhysicsBinder {
     const t = headRb.translation();
     const r = headRb.rotation();
 
+    const headPos = new THREE.Vector3(t.x, t.y, t.z);
+    const headQuat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+
+    // Dynamic up/forward based on current head orientation
+    const currentUp = this.upVector.clone().applyQuaternion(headQuat);
+    const currentForward = this.forwardVector.clone().applyQuaternion(headQuat);
+
+    // Eye position: slightly above and in front
+    const eyePos = headPos.clone()
+      .add(currentUp.clone().multiplyScalar(0.1))
+      .add(currentForward.clone().multiplyScalar(0.12));
+
+    const lookTarget = eyePos.clone().add(currentForward.clone().multiplyScalar(10));
+
+    // We can't easily return a single quaternion that satisfies lookAt without a reference "up"
+    // So we'll let CameraManager handle the actual camera orientation using these vectors
+    // or return a pre-calculated quaternion here.
+
+    const camMatrix = new THREE.Matrix4().lookAt(eyePos, lookTarget, currentUp);
+    const camQuat = new THREE.Quaternion().setFromRotationMatrix(camMatrix);
+
     return {
-      position: new THREE.Vector3(t.x, t.y, t.z),
-      quaternion: new THREE.Quaternion(r.x, r.y, r.z, r.w),
+      position: eyePos,
+      quaternion: camQuat,
     };
   }
 
@@ -591,9 +678,9 @@ export class HumanoidPhysicsBinder {
         if (!impulseJoint.isValid()) return;
 
         const handle = impulseJoint.handle;
-        rawSet.jointConfigureMotorPosition(handle, 3, 0, 0, 0);
-        rawSet.jointConfigureMotorPosition(handle, 4, 0, 0, 0);
-        rawSet.jointConfigureMotorPosition(handle, 5, 0, 0, 0);
+        rawSet.jointConfigureMotorPosition(handle, 3, 0, 0, 2); // Low damping for natural collapse
+        rawSet.jointConfigureMotorPosition(handle, 4, 0, 0, 2);
+        rawSet.jointConfigureMotorPosition(handle, 5, 0, 0, 2);
       });
     }
 
@@ -645,6 +732,27 @@ export class HumanoidPhysicsBinder {
     }
 
     return false;
+  }
+
+  /**
+   * Apply joint targets (rotation in radians)
+   */
+  public applyJointTargets(targets: Record<string, number>): void {
+    if (this.buildStep !== 'D') return;
+
+    const rawSet = (this.world.impulseJoints as any).raw;
+
+    for (const [name, targetAngle] of Object.entries(targets)) {
+      const joint = this.joints.get(name);
+      if (joint && joint.isValid()) {
+        const handle = joint.handle;
+        // For now, applying the same target to all 3 axes of the spherical joint
+        // In a more advanced version, we'd map specific DOFs
+        rawSet.jointConfigureMotorPosition(handle, 3, targetAngle, this.currentStiffness, this.currentDamping);
+        rawSet.jointConfigureMotorPosition(handle, 4, targetAngle, this.currentStiffness, this.currentDamping);
+        rawSet.jointConfigureMotorPosition(handle, 5, targetAngle, this.currentStiffness, this.currentDamping);
+      }
+    }
   }
 
   /**
