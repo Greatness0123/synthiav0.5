@@ -53,19 +53,12 @@ export class CameraManager {
       const headScale = new THREE.Vector3();
       headMatrix.decompose(headPos, headQuat, headScale);
 
-      // Mixamo head convention: Forward is +Z. Offset forward.
-      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(headQuat);
-      const camPos = headPos.clone().add(forward.multiplyScalar(0.15));
+      // Always update head-locked cameras using the provided matrix (which already includes eye offset and orientation)
+      this.aiPerceptionCamera.position.copy(headPos);
+      this.aiPerceptionCamera.quaternion.copy(headQuat);
 
-      // PerspectiveCamera looks down -Z. Rotate 180 around Y to look down +Z.
-      const camQuat = headQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
-
-      // Always update head-locked cameras
-      this.aiPerceptionCamera.position.copy(camPos);
-      this.aiPerceptionCamera.quaternion.copy(camQuat);
-
-      this.firstPersonCamera.position.copy(camPos);
-      this.firstPersonCamera.quaternion.copy(camQuat);
+      this.firstPersonCamera.position.copy(headPos);
+      this.firstPersonCamera.quaternion.copy(headQuat);
     }
 
     if (this.mode === 'third_person') {

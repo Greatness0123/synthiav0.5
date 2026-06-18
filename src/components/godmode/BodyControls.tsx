@@ -9,7 +9,16 @@ import { STRINGS } from '../../constants/strings';
 import type { BodyType } from '../../types/world';
 
 export const BodyControls: React.FC = () => {
-  const { bodyType, setBodyType, bodyMode, setBodyMode, simplifiedSkeleton, setSimplifiedSkeleton } = useWorldStore();
+  const {
+    bodyType,
+    setBodyType,
+    bodyMode,
+    setBodyMode,
+    simplifiedSkeleton,
+    setSimplifiedSkeleton,
+    showDebugJoints,
+    setShowDebugJoints
+  } = useWorldStore();
 
   return (
     <div className="p-4 border-t border-border">
@@ -64,6 +73,16 @@ export const BodyControls: React.FC = () => {
             className={`w-8 h-4 rounded-full transition-colors relative ${!simplifiedSkeleton ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
           >
             <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${!simplifiedSkeleton ? 'left-4.5' : 'left-0.5'}`} />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between py-1">
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Joint Debug Markers</label>
+          <button
+            onClick={() => setShowDebugJoints(!showDebugJoints)}
+            className={`w-8 h-4 rounded-full transition-colors relative ${showDebugJoints ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
+          >
+            <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${showDebugJoints ? 'left-4.5' : 'left-0.5'}`} />
           </button>
         </div>
 

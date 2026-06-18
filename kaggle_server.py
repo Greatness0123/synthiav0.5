@@ -206,7 +206,7 @@ def build_prompt(payload: dict) -> list[dict]:
     simultaneous_block = "You must provide a stream of consciousness 'thought' followed by a structured 'action' block. Your thoughts should reflect your reasoning about the visual and audio input."
 
     # BLOCK 12: OUTPUT CONTRACT
-    valid_joints = list(upright_preset.keys())
+    valid_joints = payload.get('valid_joints', list(upright_preset.keys()))
     joint_list_str = ', '.join(valid_joints)
 
     contract_block = f"""OUTPUT CONTRACT:

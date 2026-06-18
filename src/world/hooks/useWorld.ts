@@ -162,6 +162,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
           if (eq) {
             try {
               objectManagerRef.current?.update(eq);
+              objectManagerRef.current?.syncVisuals();
             } catch (error) {
               console.warn("ObjectManager update error caught safely", error);
             }
@@ -231,6 +232,19 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   }, [worldStore.gravity]);
 
   useEffect(() => {
+    if (humanoidPhysicsBinderRef.current) {
+      // @ts-ignore - reaching into private for sync
+      humanoidPhysicsBinderRef.current.friction = worldStore.globalFriction;
+    }
+  }, [worldStore.globalFriction]);
+
+  useEffect(() => {
+    if (humanoidPhysicsBinderRef.current) {
+      humanoidPhysicsBinderRef.current.renderDebugSpheres(worldStore.showDebugJoints);
+    }
+  }, [worldStore.showDebugJoints]);
+
+  useEffect(() => {
     if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
       humanoidPhysicsBinderRef.current.setMode(worldStore.bodyMode);
     } else if (ragdollBuilderRef.current) {
@@ -253,6 +267,18 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   }, [worldStore.bodyType]);
 
   useEffect(() => {
+    const handleAction = (e: any) => {
+      const { jointOverrides } = e.detail;
+      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+        humanoidPhysicsBinderRef.current.applyJointTargets(jointOverrides);
+      }
+    };
+
+    window.addEventListener('synthia:action', handleAction);
+    return () => window.removeEventListener('synthia:action', handleAction);
+  }, [worldStore.bodyType]);
+
+  useEffect(() => {
     if (!isReady) return;
 
     const build = async () => {
@@ -267,6 +293,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         // For now, only load and visualize bind pose (STEP A)
         // TODO: Migrate through STEP B, C, D once Step A is verified stable
         await humanoidPhysicsBinderRef.current.loadAndVisualizeBindPose(spawnPoint);
+        humanoidPhysicsBinderRef.current.renderDebugSpheres(worldStore.showDebugJoints);
       } else if (ragdollBuilderRef.current) {
         humanoidPhysicsBinderRef.current?.cleanup();
         const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
@@ -361,11 +388,12 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
       const joints = lastJointStateRef.current;
       const audioBuffer = await audioEngineRef.current.getBuffer();
+      const audioPcm = audioBuffer ? btoa(String.fromCharCode(...new Uint8Array(audioBuffer.buffer))) : "";
 
       return {
         frame,
         joints,
-        audioBuffer,
+        audio_pcm: audioPcm,
         lightState: worldStore.lightState,
         timestamp: Date.now(),
       };

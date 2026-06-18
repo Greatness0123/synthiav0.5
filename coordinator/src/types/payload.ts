@@ -8,6 +8,7 @@ export interface InferPayload {
   frame: string;
   audio_pcm: string;
   joints: Record<string, any>;
+  valid_joints: string[];
   upright_preset: Record<string, any>;
   heartbeat: number;
   light_state: string;

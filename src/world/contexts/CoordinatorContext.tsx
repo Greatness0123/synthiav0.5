@@ -76,6 +76,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
         switch (type) {
           case 'action':
+            window.dispatchEvent(new CustomEvent('synthia:action', { detail: data }));
             if (ragdollRef.current) {
               ragdollRef.current.applyJointTargets(data.jointOverrides);
             }
