@@ -8,7 +8,7 @@ import { PhysicsEngine } from "../engine/PhysicsEngine";
 import { AudioEngine } from "../engine/AudioEngine";
 import { ObjectManager } from "../engine/ObjectManager";
 import { RagdollBuilder } from "../engine/RagdollBuilder";
-import { ModelRigBinder } from "../engine/ModelRigBinder";
+import { HumanoidPhysicsBinder } from "../engine/HumanoidPhysicsBinder";
 import { BODY_TYPE_CONFIGS } from "../../constants/bodyTypes";
 import { useWorldStore } from "../../store/worldStore";
 import { useAgentStore } from "../../store/agentStore";
@@ -26,7 +26,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   const audioEngineRef = useRef<AudioEngine | null>(null);
   const objectManagerRef = useRef<ObjectManager | null>(null);
   const ragdollBuilderRef = useRef<RagdollBuilder | null>(null);
-  const modelRigBinderRef = useRef<ModelRigBinder | null>(null);
+  const humanoidPhysicsBinderRef = useRef<HumanoidPhysicsBinder | null>(null);
 
   const worldStore = useWorldStore();
   const agentStore = useAgentStore();
@@ -106,17 +106,52 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         );
         ragdollBuilderRef.current = ragdollBuilder;
 
-        const modelRigBinder = new ModelRigBinder(
+        const humanoidPhysicsBinder = new HumanoidPhysicsBinder(
           physicsEngine,
           worldEngine.getScene()
         );
-        modelRigBinderRef.current = modelRigBinder;
+        humanoidPhysicsBinderRef.current = humanoidPhysicsBinder;
+
+        // Expose humanoid binder to window for step-by-step testing
+        (window as any).__SYNTHIA_HUMANOID_BINDER__ = humanoidPhysicsBinder;
+        (window as any).__SYNTHIA_PHYSICS_ENGINE__ = physicsEngine;
+
+        // Print step progression guide to console
+        console.log(`
+╔════════════════════════════════════════════════════════════════════════════╗
+║  HUMANOID PHYSICS BINDER - STEP-BY-STEP DEBUG INTERFACE                   ║
+╠════════════════════════════════════════════════════════════════════════════╣
+║                                                                            ║
+║  STEP A (Current): Bones loaded with debug spheres - NO PHYSICS YET      ║
+║                                                                            ║
+║  To progress through steps, use console:                                  ║
+║                                                                            ║
+║    await __SYNTHIA_HUMANOID_BINDER__.nextStep()                           ║
+║      → A→B: Creates rigid bodies + colliders (no joints)                  ║
+║      → B→C: Adds spherical joints with ZERO motors (floppy ragdoll)       ║
+║      → C→D: Activates motors with LOW stiffness (20/5)                    ║
+║                                                                            ║
+║  Once in STEP D, tune stiffness/damping incrementally:                    ║
+║                                                                            ║
+║    await __SYNTHIA_HUMANOID_BINDER__.adjustMotors(stiffness, damping)     ║
+║      Try: 20/5 → 50/8 → 100/10 → 150/12                                   ║
+║                                                                            ║
+║  View diagnostics:                                                         ║
+║                                                                            ║
+║    __SYNTHIA_HUMANOID_BINDER__.getDiagnostics()                           ║
+║                                                                            ║
+║  Get motor settings:                                                       ║
+║                                                                            ║
+║    __SYNTHIA_HUMANOID_BINDER__.getMotorSettings()                         ║
+║                                                                            ║
+╚════════════════════════════════════════════════════════════════════════════╝
+        `);
 
         Logger.info("useWorld: Starting animation loop...");
         worldEngineRef.current.start(() => {
           const physics = physicsEngineRef.current;
           const ragdoll = ragdollBuilderRef.current;
-          const modelBinder = modelRigBinderRef.current;
+          const humanoidBinder = humanoidPhysicsBinderRef.current;
 
           // ABORT IMMEDIATELY IF RAGDOLL IS BUILDING/REBUILDING
           if (!physics || physics.isStepping || physics.isMutating) {
@@ -132,13 +167,13 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
             }
           }
 
-          if (worldStore.bodyType === 'humanoid' && modelBinder) {
+          if (worldStore.bodyType === 'humanoid' && humanoidBinder) {
             try {
-              modelBinder.syncVisuals();
-              const state = modelBinder.getJointState();
+              humanoidBinder.syncVisuals();
+              const state = humanoidBinder.getJointState();
               lastJointStateRef.current = state;
 
-              const headTransform = modelBinder.getHeadTransform();
+              const headTransform = humanoidBinder.getHeadTransform();
               if (headTransform) {
                 const headMatrix = new THREE.Matrix4().compose(
                   headTransform.position,
@@ -149,7 +184,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
                 worldEngineRef.current?.getCameraManager().update(headMatrix, headTransform.position);
               }
             } catch (error) {
-              console.warn('ModelRigBinder sync failed:', error);
+              console.warn('HumanoidPhysicsBinder sync failed:', error);
             }
           } else if (ragdoll) {
             try {
@@ -196,8 +231,8 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   }, [worldStore.gravity]);
 
   useEffect(() => {
-    if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
-      modelRigBinderRef.current.setMode(worldStore.bodyMode);
+    if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+      humanoidPhysicsBinderRef.current.setMode(worldStore.bodyMode);
     } else if (ragdollBuilderRef.current) {
       ragdollBuilderRef.current.setMode(worldStore.bodyMode);
     }
@@ -206,8 +241,8 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   useEffect(() => {
     const handlePush = (e: any) => {
       const { partName, impulse } = e.detail;
-      if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
-        modelRigBinderRef.current.push(partName, new THREE.Vector3(impulse.x, impulse.y, impulse.z));
+      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+        humanoidPhysicsBinderRef.current.push(partName, new THREE.Vector3(impulse.x, impulse.y, impulse.z));
       } else if (ragdollBuilderRef.current) {
         ragdollBuilderRef.current.push(partName, new THREE.Vector3(impulse.x, impulse.y, impulse.z));
       }
@@ -227,11 +262,13 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         worldStore.spawnPoint.z
       );
 
-      if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
+      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
         ragdollBuilderRef.current?.cleanup();
-        await modelRigBinderRef.current.loadAndBind(spawnPoint);
+        // For now, only load and visualize bind pose (STEP A)
+        // TODO: Migrate through STEP B, C, D once Step A is verified stable
+        await humanoidPhysicsBinderRef.current.loadAndVisualizeBindPose(spawnPoint);
       } else if (ragdollBuilderRef.current) {
-        modelRigBinderRef.current?.cleanup();
+        humanoidPhysicsBinderRef.current?.cleanup();
         const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
         if (config) {
           await ragdollBuilderRef.current.build(
