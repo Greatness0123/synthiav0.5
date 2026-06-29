@@ -1,6 +1,7 @@
+
+
 import React, { useEffect, useState } from 'react';
 import { useUIStore } from '../../store/uiStore';
-import { useWorldStore } from '../../store/worldStore';
 import { Cube, Bone, Info } from '@phosphor-icons/react';
 import * as THREE from 'three';
 
@@ -32,7 +33,9 @@ export const StructureViewer: React.FC = () => {
           type: (found as THREE.Object3D).type,
           position: (found as THREE.Object3D).position.clone(),
           rotation: (found as THREE.Object3D).rotation.clone(),
-          isHumanoid: (found as THREE.Object3D).name.toLowerCase().includes('mixamo') || (found as THREE.Object3D).userData.isBone,
+          isHumanoid: (found as THREE.Object3D).name.toLowerCase().includes('mixamo') || 
+                      (found as THREE.Object3D).userData.isBone || 
+                      (!!(found as THREE.Object3D).userData.isSynthiaPrimitive && !(found as THREE.Object3D).userData.objectId),
           bones: []
         };
 
@@ -52,12 +55,14 @@ export const StructureViewer: React.FC = () => {
           });
           data.bones = bones;
         } else {
-           data.physics = (found as THREE.Object3D).userData.physics || {
-             mass: 1.0,
-             friction: 0.5,
-             restitution: 0.3
-           };
+          data.physics = (found as THREE.Object3D).userData.physics || {
+            mass: 1.0,
+            friction: 0.5,
+            restitution: 0.3
+          };
         }
+
+        data.objectId = (found as THREE.Object3D).userData.objectId;
 
         setEntityData(data);
       }
@@ -81,7 +86,24 @@ export const StructureViewer: React.FC = () => {
       <div className="p-4 border-b border-border bg-bg-elevated/30">
         <div className="flex items-center gap-2 mb-1">
           {entityData.isHumanoid ? <Bone size={16} className="text-accent-blue" /> : <Cube size={16} className="text-accent-blue" />}
-          <h3 className="text-xs font-bold truncate uppercase tracking-tight">{entityData.name}</h3>
+          <input
+            type="text"
+            className="text-xs font-bold bg-transparent border-b border-transparent focus:border-accent-blue outline-none uppercase tracking-tight flex-1"
+            value={entityData.name}
+            onChange={(e) => setEntityData({ ...entityData, name: e.target.value })}
+            onBlur={(e) => {
+              if (entityData.objectId) {
+                window.dispatchEvent(new CustomEvent('synthia:rename', { detail: { id: entityData.objectId, name: e.target.value } }));
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            readOnly={entityData.isHumanoid}
+            title={entityData.isHumanoid ? "Cannot rename humanoid" : "Click to rename"}
+          />
         </div>
         <p className="text-[10px] text-text-tertiary font-mono">UUID: {selectedEntityId.split('-')[0]}...</p>
       </div>
@@ -103,7 +125,7 @@ export const StructureViewer: React.FC = () => {
 
         {entityData.isHumanoid ? (
           <section>
-             <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
+            <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
               <Bone size={12} /> Bone Hierarchy ({entityData.bones.length})
             </h4>
             <div className="space-y-1">
@@ -120,19 +142,56 @@ export const StructureViewer: React.FC = () => {
             </div>
           </section>
         ) : (
-          <section>
-            <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
-              <Cube size={12} /> Physics Properties
-            </h4>
-            <div className="space-y-2">
-              {Object.entries(entityData.physics || {}).map(([key, value]: [string, any]) => (
-                <div key={key} className="flex justify-between items-center bg-bg-elevated/50 p-2 rounded border border-border/30">
-                  <span className="text-[10px] text-text-tertiary uppercase font-bold">{key}</span>
-                  <span className="text-[10px] font-mono">{value.toFixed(2)}</span>
-                </div>
-              ))}
-            </div>
-          </section>
+          <>
+            <section>
+              <h4 className="text-[10px] font-bold text-text-secondary uppercase mb-2 flex items-center gap-1">
+                <Cube size={12} /> Physics Properties
+              </h4>
+              <div className="space-y-2">
+                {Object.entries(entityData.physics || {}).map(([key, value]: [string, any]) => (
+                  <div key={key} className="flex justify-between items-center bg-bg-elevated/50 p-2 rounded border border-border/30">
+                    <span className="text-[10px] text-text-tertiary uppercase font-bold">{key}</span>
+                    <input
+                      type="number"
+                      step={key === 'mass' ? 0.1 : 0.05}
+                      min={0}
+                      className="text-[10px] font-mono bg-transparent text-right w-16 outline-none border-b border-transparent focus:border-accent-blue"
+                      value={value}
+                      onChange={(e) => {
+                        const num = parseFloat(e.target.value);
+                        if (!isNaN(num)) {
+                          setEntityData((prev: any) => ({
+                            ...prev,
+                            physics: { ...prev.physics, [key]: num }
+                          }));
+                          if (entityData.objectId) {
+                            window.dispatchEvent(new CustomEvent('synthia:updatePhysics', {
+                              detail: { id: entityData.objectId, updates: { [key]: num } }
+                            }));
+                          }
+                        }
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="pt-4 mt-auto">
+              <button
+                onClick={() => {
+                  if (entityData.objectId) {
+                    window.dispatchEvent(new CustomEvent('synthia:deleteObject', {
+                      detail: { id: entityData.objectId }
+                    }));
+                  }
+                }}
+                className="w-full py-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/30 rounded text-[10px] font-bold uppercase tracking-widest transition-colors"
+              >
+                Delete Object
+              </button>
+            </section>
+          </>
         )}
       </div>
     </div>

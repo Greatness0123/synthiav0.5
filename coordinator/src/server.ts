@@ -34,9 +34,18 @@ fastify.register(async (fastify) => {
         const { type, data } = JSON.parse(message.toString());
         const { agentId } = data || {};
 
-        if (!agentId && type !== 'set_supabase') return;
+        if (!agentId && type !== 'set_supabase' && type !== 'set_endpoint') return;
 
         let agent = agents.get(agentId);
+        if (agent) {
+          agent.updateSendToFrontend((msg) => {
+            try {
+              socket.send(JSON.stringify(msg));
+            } catch (err) {
+              console.error(`[Coordinator] Failed to send message to agent ${agentId} socket:`, err);
+            }
+          });
+        }
 
         switch (type) {
           case 'world_state':
@@ -44,7 +53,13 @@ fastify.register(async (fastify) => {
               agent = new AgentLoop({
                 agentId,
                 cycleMs: 2000,
-                sendToFrontend: (msg) => socket.send(JSON.stringify(msg)),
+                sendToFrontend: (msg) => {
+                  try {
+                    socket.send(JSON.stringify(msg));
+                  } catch (err) {
+                    console.error(`[Coordinator] Failed to send message to agent ${agentId} socket:`, err);
+                  }
+                },
                 supabaseUrl,
                 supabaseKey
               });
@@ -57,7 +72,9 @@ fastify.register(async (fastify) => {
 
           case 'inject_thought':
             const queue = injectionQueue.enqueue(data.text, agentId);
+            // Echo queue state immediately so the frontend badge updates right away
             socket.send(JSON.stringify({ type: 'injection_queue_update', data: { queue, agentId } }));
+            console.log(`inject_thought queued for ${agentId}: "${data.text}" (queue size: ${queue.length})`);
             break;
 
           case 'outcome':
@@ -65,13 +82,18 @@ fastify.register(async (fastify) => {
             break;
 
           case 'set_endpoint':
-            if (agent) agent.setEndpoint(data.url);
+            console.log(`Received set_endpoint from frontend: ${data.url}`);
+            kaggleEndpoint = data.url;
+            // Apply to ALL registered agents (message has no agentId)
+            agents.forEach(a => a.setEndpoint(data.url));
             break;
 
           case 'set_supabase':
             supabaseUrl = data.url;
             supabaseKey = data.key;
             setupSupabasePing(supabaseUrl, supabaseKey);
+            // Apply to ALL registered agents (message has no agentId)
+            agents.forEach(a => a.updateSupabase(supabaseUrl, supabaseKey));
             break;
 
           case 'set_directive':

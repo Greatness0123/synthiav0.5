@@ -32,8 +32,10 @@ export const ObjectSpawner: React.FC = () => {
   const filteredPresets = OBJECT_PRESETS.filter(p => p.category === activeCategory);
 
   const handleSpawn = (preset: Preset) => {
-    synthiaToast.success(STRINGS.GOD_MODE.OBJECT_SPAWNED_ORIGIN(preset.name));
-    // Logic for adding to store would go here in Phase 2
+    // Dispatch a custom event that useWorld.ts listens to for actual physics+mesh creation.
+    // The listener calculates a clear spawn position near the humanoid automatically.
+    window.dispatchEvent(new CustomEvent('synthia:spawn', { detail: { presetId: preset.id } }));
+    synthiaToast.success(`${preset.name} spawned near the agent`);
   };
 
   if (!objectSpawnerOpen) return null;

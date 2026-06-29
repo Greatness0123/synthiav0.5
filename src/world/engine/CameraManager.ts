@@ -19,6 +19,8 @@ export class CameraManager {
   private transformControls: TransformControls;
   private renderer: THREE.WebGLRenderer;
 
+  public onDragEnd?: (object: THREE.Object3D) => void;
+
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, canvas: HTMLCanvasElement) {
     this.renderer = renderer;
     const width = canvas.clientWidth;
@@ -28,7 +30,7 @@ export class CameraManager {
     this.thirdPersonCamera.position.set(5, 2, 5);
 
     this.firstPersonCamera = new THREE.PerspectiveCamera(90, width / height, 0.01, 100);
-    this.aiPerceptionCamera = new THREE.PerspectiveCamera(90, 480 / 270, 0.01, 100);
+    this.aiPerceptionCamera = new THREE.PerspectiveCamera(110, 480 / 270, 0.01, 200);
 
     this.renderTarget = new THREE.WebGLRenderTarget(480, 270);
 
@@ -42,6 +44,9 @@ export class CameraManager {
 
     this.transformControls.addEventListener('dragging-changed', (event) => {
       this.controls.enabled = !event.value;
+      if (!event.value && this.transformControls.object && this.onDragEnd) {
+        this.onDragEnd(this.transformControls.object);
+      }
     });
   }
 
@@ -59,6 +64,17 @@ export class CameraManager {
 
       this.firstPersonCamera.position.copy(headPos);
       this.firstPersonCamera.quaternion.copy(headQuat);
+    } else if (targetPos) {
+      // Fallback for non-humanoids: orbit the perception camera slightly above-behind the object
+      this.aiPerceptionCamera.position.set(targetPos.x, targetPos.y + 0.8, targetPos.z + 1.5);
+      this.aiPerceptionCamera.lookAt(targetPos);
+    } else {
+      // No head transform available yet — position AI camera at a reasonable default
+      // so the PiP always shows *something* rather than a black void at origin
+      if (this.aiPerceptionCamera.position.length() < 0.1) {
+        this.aiPerceptionCamera.position.set(0, 1.8, 0.5);
+        this.aiPerceptionCamera.lookAt(0, 1.0, 10);
+      }
     }
 
     if (this.mode === 'third_person') {
@@ -114,5 +130,9 @@ export class CameraManager {
 
   public getRenderTarget(): THREE.WebGLRenderTarget {
     return this.renderTarget;
+  }
+
+  public getTransformControls(): TransformControls {
+    return this.transformControls;
   }
 }

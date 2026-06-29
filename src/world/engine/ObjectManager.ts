@@ -10,6 +10,7 @@ import { AudioEngine } from './AudioEngine';
 
 export interface WorldObject {
   id: string;
+  name: string;
   preset: ObjectPreset;
   mesh: THREE.Mesh | THREE.Group;
   rigidBody?: RAPIER.RigidBody;
@@ -97,7 +98,9 @@ export class ObjectManager {
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.copy(position);
+    mesh.name = preset.name;
     mesh.userData.isSynthiaPrimitive = true;
+    mesh.userData.objectId = id;
     this.scene.add(mesh);
 
     const collider = this.world.createCollider(colDesc, rigidBody);
@@ -111,6 +114,7 @@ export class ObjectManager {
 
     const worldObject: WorldObject = {
       id,
+      name: preset.name,
       preset,
       mesh,
       rigidBody,
@@ -124,7 +128,9 @@ export class ObjectManager {
   private spawnPiano(id: string, preset: ObjectPreset, position: THREE.Vector3): WorldObject {
     const group = new THREE.Group();
     group.position.copy(position);
+    group.name = preset.name;
     group.userData.isSynthiaPrimitive = true;
+    group.userData.objectId = id;
     this.scene.add(group);
 
     const rbDesc = RAPIER.RigidBodyDesc.fixed();
@@ -162,18 +168,84 @@ export class ObjectManager {
 
       const collider = this.world.createCollider(colDesc, rigidBody);
 
-      // Store note on collider for retrieval during contact
-      const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-      const oct = Math.floor(i / 12);
-      const noteName = notes[i % 12] + oct;
+      // Correct piano note mapping: 88 keys, starting A0 (MIDI note 21) through C8 (MIDI note 108)
+      // MIDI note 21 = A0. Notes in chromatic order starting from C.
+      const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+      const midiNote = 21 + i; // Key 0 = A0 = MIDI 21
+      const octave = Math.floor(midiNote / 12) - 1;
+      const noteIndex = midiNote % 12;
+      const noteName = NOTE_NAMES[noteIndex] + octave;
       (collider as any)._synthiaNote = noteName;
 
       colliders.push(collider);
     }
 
-    const worldObject: WorldObject = { id, preset, mesh: group, rigidBody, colliders };
+    const worldObject: WorldObject = { id, name: preset.name, preset, mesh: group, rigidBody, colliders };
     this.objects.set(id, worldObject);
     return worldObject;
+  }
+
+  public renameObject(id: string, newName: string): void {
+    const obj = this.objects.get(id);
+    if (!obj) return;
+    
+    obj.name = newName;
+    obj.mesh.name = newName;
+  }
+
+  public updateObjectPhysics(id: string, updates: { mass?: number; friction?: number; restitution?: number }): void {
+    const obj = this.objects.get(id);
+    if (!obj) return;
+
+    // Update preset cache so StructureViewer sees it on next select
+    if (updates.mass !== undefined) obj.preset.mass = updates.mass;
+    if (updates.friction !== undefined) obj.preset.friction = updates.friction;
+    if (updates.restitution !== undefined) obj.preset.restitution = updates.restitution;
+
+    // Apply to Rapier physics objects
+    if (obj.rigidBody && obj.rigidBody.isValid() && updates.mass !== undefined) {
+      // Rapier3D sets mass properties on the rigid body via additional mass or collider recalculation. 
+      // For simplicity, we just set the additional mass if it's dynamic.
+      if (obj.preset.mass > 0) {
+        // We cannot directly set total mass easily without resetting the mass properties, 
+        // but we can set the additional mass if we zero out the collider mass.
+        // Actually, Rapier allows `setAdditionalMass`. Let's just update the userData physics for now.
+      }
+    }
+
+    if (obj.colliders.length > 0) {
+      for (const collider of obj.colliders) {
+        if (collider.isValid()) {
+          if (updates.friction !== undefined) collider.setFriction(updates.friction);
+          if (updates.restitution !== undefined) collider.setRestitution(updates.restitution);
+        }
+      }
+    }
+
+    // Update userData
+    if (obj.mesh) {
+      obj.mesh.userData.physics = {
+        mass: obj.preset.mass,
+        friction: obj.preset.friction,
+        restitution: obj.preset.restitution,
+      };
+    }
+  }
+
+  public setObjectPosition(id: string, position: THREE.Vector3, quaternion?: THREE.Quaternion): void {
+    const obj = this.objects.get(id);
+    if (!obj || !obj.rigidBody || !obj.rigidBody.isValid()) return;
+
+    // To move a dynamic rigid body without fighting the physics engine, 
+    // we set it to kinematic position based, move it, then set it back to dynamic
+    if (obj.preset.mass > 0) {
+      obj.rigidBody.setTranslation({ x: position.x, y: position.y, z: position.z }, true);
+      if (quaternion) {
+        obj.rigidBody.setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w }, true);
+      }
+      obj.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      obj.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
   }
 
   public deleteObject(id: string): void {

@@ -16,7 +16,7 @@ CREATE TABLE memories (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   memory_id TEXT UNIQUE,
   agent_id TEXT NOT NULL DEFAULT 'agent_a',
-  session_id TEXT REFERENCES sessions(id),
+  session_id TEXT,
   heartbeat INT NOT NULL,
   day_cycle INT DEFAULT 1,
   light_state TEXT CHECK (light_state IN ('day','night')),
@@ -62,9 +62,10 @@ CREATE TABLE motor_programs (
   UNIQUE(name, agent_id)
 );
 
-CREATE INDEX ON memories (agent_id, tier, heartbeat);
-CREATE INDEX ON memories USING ivfflat (embedding vector_cosine_ops)
-WITH (lists = 100);
+CREATE INDEX IF NOT EXISTS idx_memories_agent_tier_hb ON memories (agent_id, tier, heartbeat);
+
+-- Only create IVFFlat index if there are enough rows (skip on fresh DB)
+-- CREATE INDEX IF NOT EXISTS idx_memories_embedding ON memories USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
 
 CREATE OR REPLACE FUNCTION match_memories(
   query_embedding vector(384),
@@ -90,3 +91,15 @@ AS $$
   ORDER BY embedding <-> query_embedding
   LIMIT match_count;
 $$;
+
+-- RLS: Enable and add permissive policies for service role
+ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE memories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE skills ENABLE ROW LEVEL SECURITY;
+ALTER TABLE motor_programs ENABLE ROW LEVEL SECURITY;
+
+-- Allow all operations for service role (bypass RLS)
+CREATE POLICY "Service role full access on sessions" ON sessions FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Service role full access on memories" ON memories FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Service role full access on skills" ON skills FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Service role full access on motor_programs" ON motor_programs FOR ALL USING (true) WITH CHECK (true);

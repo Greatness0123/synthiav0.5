@@ -13,6 +13,7 @@ import { BODY_TYPE_CONFIGS } from "../../constants/bodyTypes";
 import { useWorldStore } from "../../store/worldStore";
 import { useAgentStore } from "../../store/agentStore";
 import { useConnectionStore } from "../../store/connectionStore";
+import { useUIStore } from "../../store/uiStore";
 import { synthiaToast } from "../../components/ui/Toast";
 import { debouncedToast } from "../../utils/toastUtils";
 import { STRINGS } from "../../constants/strings";
@@ -171,6 +172,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
           if (worldStore.bodyType === 'humanoid' && humanoidBinder) {
             try {
               humanoidBinder.syncVisuals();
+              humanoidBinder.renderAICameraHelper(useWorldStore.getState().showAICameraHelper);
               const state = humanoidBinder.getJointState();
               lastJointStateRef.current = state;
 
@@ -252,6 +254,142 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     }
   }, [worldStore.bodyMode, worldStore.bodyType]);
 
+  // Handle floor and grid state
+  useEffect(() => {
+    if (worldEngineRef.current) {
+      worldEngineRef.current.updateFloor(worldStore.showFloor, worldStore.floorColor);
+      worldEngineRef.current.updateGrid(worldStore.showGrid);
+    }
+  }, [worldStore.showFloor, worldStore.floorColor, worldStore.showGrid]);
+
+  // Handle object renaming, physics update, and deletion
+  useEffect(() => {
+    const handleRename = (e: any) => {
+      const { id, name } = e.detail;
+      objectManagerRef.current?.renameObject(id, name);
+    };
+
+    const handleUpdatePhysics = (e: any) => {
+      const { id, updates } = e.detail;
+      objectManagerRef.current?.updateObjectPhysics(id, updates);
+    };
+
+    const handleDeleteObject = (e: any) => {
+      const { id } = e.detail;
+      objectManagerRef.current?.deleteObject(id);
+      if (useUIStore.getState().selectedEntityId === id) {
+        useUIStore.getState().setSelectedEntityId(null);
+      }
+    };
+
+    window.addEventListener('synthia:rename', handleRename);
+    window.addEventListener('synthia:updatePhysics', handleUpdatePhysics);
+    window.addEventListener('synthia:deleteObject', handleDeleteObject);
+    return () => {
+      window.removeEventListener('synthia:rename', handleRename);
+      window.removeEventListener('synthia:updatePhysics', handleUpdatePhysics);
+      window.removeEventListener('synthia:deleteObject', handleDeleteObject);
+    };
+  }, []);
+
+  // Hook into TransformControls for physics sync
+  useEffect(() => {
+    if (worldEngineRef.current) {
+      worldEngineRef.current.getCameraManager().onDragEnd = (object) => {
+        // If it's a spawned object
+        if (object.userData.objectId) {
+          objectManagerRef.current?.setObjectPosition(
+            object.userData.objectId, 
+            object.position, 
+            object.quaternion
+          );
+        } 
+        // If it's the humanoid
+        else if (object === humanoidPhysicsBinderRef.current?.getModelRoot()) {
+          humanoidPhysicsBinderRef.current?.setCapsulePosition(
+            object.position.x,
+            object.position.y,
+            object.position.z
+          );
+        }
+      };
+    }
+  }, []);
+
+  // Bug 4 Fix: Subscribe to camera mode and relay to CameraManager
+  useEffect(() => {
+    worldEngineRef.current?.getCameraManager().setMode(worldStore.cameraMode);
+  }, [worldStore.cameraMode]);
+
+  // Bug 3 Fix: Listen for object spawn events dispatched by ObjectSpawner UI
+  useEffect(() => {
+    const handleSpawnEvent = (e: Event) => {
+      const { presetId } = (e as CustomEvent).detail;
+      const objectManager = objectManagerRef.current;
+      if (!objectManager) {
+        Logger.warn('useWorld: spawnObject called but objectManager not ready');
+        return;
+      }
+
+      // Get humanoid current world position for offset calculation
+      let humanoidPos = new THREE.Vector3(0, 0, 5); // fallback if no humanoid
+      const binder = humanoidPhysicsBinderRef.current;
+      if (binder) {
+        const headTransform = binder.getHeadTransform();
+        if (headTransform) {
+          humanoidPos.set(headTransform.position.x, 0, headTransform.position.z);
+        }
+      }
+
+      // Try up to 8 angles around the humanoid to find a clear spot
+      const spawnRadius = 2.2;
+      let spawnPos = new THREE.Vector3();
+      let placed = false;
+
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const angle = (attempt / 8) * Math.PI * 2;
+        const candidateX = humanoidPos.x + Math.sin(angle) * spawnRadius;
+        const candidateZ = humanoidPos.z + Math.cos(angle) * spawnRadius;
+        const candidateY = 0.6; // slightly above floor
+
+        // Simple bounding-box overlap check against existing objects
+        let overlaps = false;
+        objectManager.getObjects().forEach((obj) => {
+          if (overlaps) return;
+          const dx = Math.abs(obj.mesh.position.x - candidateX);
+          const dz = Math.abs(obj.mesh.position.z - candidateZ);
+          if (dx < 1.2 && dz < 1.2) overlaps = true;
+        });
+        // Also check against humanoid itself
+        const dhx = Math.abs(humanoidPos.x - candidateX);
+        const dhz = Math.abs(humanoidPos.z - candidateZ);
+        if (dhx < 0.8 && dhz < 0.8) overlaps = true;
+
+        if (!overlaps) {
+          spawnPos.set(candidateX, candidateY, candidateZ);
+          placed = true;
+          break;
+        }
+      }
+
+      // Fallback: further away
+      if (!placed) {
+        spawnPos.set(humanoidPos.x + 4, 0.6, humanoidPos.z);
+      }
+
+      Logger.info(`useWorld: Spawning '${presetId}' at (${spawnPos.x.toFixed(2)}, ${spawnPos.y.toFixed(2)}, ${spawnPos.z.toFixed(2)})`);
+      const obj = objectManager.spawnObject(presetId, spawnPos);
+      if (obj) {
+        Logger.info(`useWorld: Object '${presetId}' spawned successfully (id=${obj.id}). Total objects: ${objectManager.getObjects().size}`);
+      } else {
+        Logger.error(`useWorld: spawnObject returned null for presetId='${presetId}'`);
+      }
+    };
+
+    window.addEventListener('synthia:spawn', handleSpawnEvent);
+    return () => window.removeEventListener('synthia:spawn', handleSpawnEvent);
+  }, []);
+
   useEffect(() => {
     const handlePush = (e: any) => {
       const { partName, impulse } = e.detail;
@@ -282,22 +420,46 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     if (!isReady) return;
 
     const build = async () => {
-      const spawnPoint = new THREE.Vector3(
-        worldStore.spawnPoint.x,
-        worldStore.spawnPoint.y,
-        worldStore.spawnPoint.z
-      );
-
       if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
         ragdollBuilderRef.current?.cleanup();
-        // For now, only load and visualize bind pose (STEP A)
-        // TODO: Migrate through STEP B, C, D once Step A is verified stable
-        await humanoidPhysicsBinderRef.current.loadAndVisualizeBindPose(spawnPoint);
-        humanoidPhysicsBinderRef.current.renderDebugSpheres(worldStore.showDebugJoints);
+        const binder = humanoidPhysicsBinderRef.current;
+
+        // STEP A: Load model at x=0, z=0, y=0 initially to read bind pose bone positions
+        const probePoint = new THREE.Vector3(0, 0, 0);
+        const stepA = await binder.loadAndVisualizeBindPose(probePoint);
+        if (!stepA) { Logger.error('useWorld: STEP A failed'); return; }
+
+        // Reposition the model root. Since model root is at the feet, we use spawnPoint directly.
+        binder.repositionModel(
+          worldStore.spawnPoint.x,
+          worldStore.spawnPoint.y,
+          worldStore.spawnPoint.z
+        );
+
+        binder.renderDebugSpheres(worldStore.showDebugJoints);
+
+        // STEP B: Create single capsule rigid body
+        const stepB = await binder.createRigidBodiesAndColliders();
+        if (!stepB) { Logger.error('useWorld: STEP B failed'); return; }
+        Logger.info('useWorld: STEP B complete — single capsule created');
+
+        // STEP C & D: No-ops for single capsule, but we call them for API compat
+        await binder.createJointsWithZeroMotors();
+        await binder.activateMotorsWithStiffnessAndDamping(80, 10);
+        Logger.info('useWorld: STEP D complete — model is standing');
+
+        // Apply the current body mode (rigid vs ragdoll) in case it was toggled before build
+        binder.setMode(worldStore.bodyMode);
+
       } else if (ragdollBuilderRef.current) {
         humanoidPhysicsBinderRef.current?.cleanup();
         const config = BODY_TYPE_CONFIGS[worldStore.bodyType];
         if (config) {
+          const spawnPoint = new THREE.Vector3(
+            worldStore.spawnPoint.x,
+            worldStore.spawnPoint.y,
+            worldStore.spawnPoint.z
+          );
           await ragdollBuilderRef.current.build(
             config,
             spawnPoint,
@@ -352,8 +514,8 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       objectManagerRef.current?.spawnObject(presetId, pos),
     deleteObject: (id: string) => objectManagerRef.current?.deleteObject(id),
     push: (partName: string, impulse: THREE.Vector3) => {
-      if (worldStore.bodyType === 'humanoid' && modelRigBinderRef.current) {
-        modelRigBinderRef.current.push(partName, impulse);
+      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+        humanoidPhysicsBinderRef.current.push(partName, impulse);
       } else if (ragdollBuilderRef.current) {
         ragdollBuilderRef.current.push(partName, impulse);
       }
@@ -361,7 +523,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     captureWorldState: async () => {
       if (
         !worldEngineRef.current ||
-        (!ragdollBuilderRef.current && !modelRigBinderRef.current) ||
+        (!ragdollBuilderRef.current && !humanoidPhysicsBinderRef.current) ||
         !audioEngineRef.current
       )
         return null;
@@ -371,7 +533,14 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       const camera = worldEngineRef.current.getCamera();
 
       renderer.render(scene, camera);
-      const frame = renderer.domElement.toDataURL("image/jpeg", 0.7);
+      
+      let frame = "";
+      const pipCanvas = document.getElementById('model-input-pip-canvas') as HTMLCanvasElement;
+      if (pipCanvas) {
+        frame = pipCanvas.toDataURL("image/jpeg", 0.7);
+      } else {
+        frame = renderer.domElement.toDataURL("image/jpeg", 0.7);
+      }
 
       const base64Length = frame.length - (frame.indexOf(",") + 1);
       const padding =

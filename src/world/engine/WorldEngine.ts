@@ -16,11 +16,15 @@ export class WorldEngine {
   private physicsEngine: PhysicsEngine;
   private animationFrameId: number | null = null;
   private container: HTMLElement;
+  private pointerDownPosition = new THREE.Vector2();
 
   private ambientLight!: THREE.AmbientLight;
   private directionalLight!: THREE.DirectionalLight;
   private particles: THREE.Points | null = null;
   private particleTargetTime = 0;
+  
+  private floorMesh!: THREE.Mesh;
+  private gridHelper!: THREE.GridHelper;
 
   constructor(container: HTMLElement, physicsEngine: PhysicsEngine) {
     this.container = container;
@@ -48,6 +52,7 @@ export class WorldEngine {
 
     window.addEventListener('resize', this.onWindowResize);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
   }
 
   private selectionBox: THREE.BoxHelper | null = null;
@@ -63,8 +68,39 @@ export class WorldEngine {
   }
 
   private setupEnvironment(): void {
-    const gridHelper = new THREE.GridHelper(1000, 100, 0x444444, 0x222222);
-    this.scene.add(gridHelper);
+    // Grid Helper
+    this.gridHelper = new THREE.GridHelper(1000, 100, 0x444444, 0x222222);
+    this.scene.add(this.gridHelper);
+
+    // Floor Mesh
+    const floorGeometry = new THREE.PlaneGeometry(1000, 1000);
+    const floorMaterial = new THREE.MeshStandardMaterial({ 
+      color: 0x222222,
+      roughness: 0.8,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.95
+    });
+    this.floorMesh = new THREE.Mesh(floorGeometry, floorMaterial);
+    this.floorMesh.rotation.x = -Math.PI / 2; // Lay flat
+    this.floorMesh.position.y = -0.01; // Slightly below y=0 to avoid z-fighting with objects resting on 0
+    this.floorMesh.receiveShadow = true;
+    this.scene.add(this.floorMesh);
+  }
+
+  public updateFloor(showFloor: boolean, floorColor: string): void {
+    if (this.floorMesh) {
+      this.floorMesh.visible = showFloor;
+      if (showFloor) {
+        (this.floorMesh.material as THREE.MeshStandardMaterial).color.set(floorColor);
+      }
+    }
+  }
+
+  public updateGrid(showGrid: boolean): void {
+    if (this.gridHelper) {
+      this.gridHelper.visible = showGrid;
+    }
   }
 
   private onWindowResize = (): void => {
@@ -76,7 +112,18 @@ export class WorldEngine {
   };
 
   private onPointerDown = (event: PointerEvent): void => {
+    this.pointerDownPosition.set(event.clientX, event.clientY);
+  };
+
+  private onPointerUp = (event: PointerEvent): void => {
     const rect = this.renderer.domElement.getBoundingClientRect();
+    
+    // Calculate how far the mouse was dragged between down and up
+    const movementDistance = this.pointerDownPosition.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
+    if (movementDistance > 5) {
+      return; // Ignore if user was dragging (e.g., camera orbiting)
+    }
+
     const coords = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1
@@ -84,6 +131,14 @@ export class WorldEngine {
 
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(coords, this.camera);
+
+    // If the user clicked on the TransformControls gizmo helper itself,
+    // bail out early so we don't accidentally detach the selection.
+    const tc = this.cameraManager.getTransformControls();
+    if (tc && tc.object) {
+      const helperHits = raycaster.intersectObjects([tc.getHelper()], true);
+      if (helperHits.length > 0) return;
+    }
 
     const intersects = raycaster.intersectObjects(this.scene.children, true);
     let targetObject: THREE.Object3D | null = null;
@@ -171,17 +226,38 @@ export class WorldEngine {
       if (pipCanvas) {
         const ctx = pipCanvas.getContext('2d');
         if (ctx) {
-          if ((window as any)._SYNTHIA_DEBUG_PIP) {
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, pipCanvas.width, pipCanvas.height);
-            ctx.fillStyle = '#fff';
-            ctx.font = '10px monospace';
-            ctx.fillText(`LIVE: ${new Date().toLocaleTimeString()}`, 10, 20);
-            const frameCount = (window as any)._synthia_frame_count || 0;
-            (window as any)._synthia_frame_count = frameCount + 1;
-            ctx.fillText(`FRAMES: ${frameCount}`, 10, 40);
-          } else {
-            ctx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
+          const rt = this.cameraManager.getRenderTarget();
+          const width = rt.width;
+          const height = rt.height;
+          
+          // Only read if we have a valid buffer size
+          if (width > 0 && height > 0) {
+            const buffer = new Uint8Array(width * height * 4);
+            this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, buffer);
+            
+            const imageData = ctx.createImageData(width, height);
+            // Flip vertically since WebGL reads bottom-up but ImageData is top-down
+            for (let y = 0; y < height; y++) {
+              for (let x = 0; x < width; x++) {
+                const srcIdx = (y * width + x) * 4;
+                const destIdx = ((height - 1 - y) * width + x) * 4;
+                imageData.data[destIdx] = buffer[srcIdx];
+                imageData.data[destIdx + 1] = buffer[srcIdx + 1];
+                imageData.data[destIdx + 2] = buffer[srcIdx + 2];
+                imageData.data[destIdx + 3] = 255; // Ignore alpha to avoid transparency issues
+              }
+            }
+            ctx.putImageData(imageData, 0, 0);
+            (pipCanvas as any)._synthia_has_frame = true;
+
+            if ((window as any)._SYNTHIA_DEBUG_PIP) {
+              ctx.fillStyle = '#fff';
+              ctx.font = '10px monospace';
+              ctx.fillText(`LIVE: ${new Date().toLocaleTimeString()}`, 10, 20);
+              const frameCount = (window as any)._synthia_frame_count || 0;
+              (window as any)._synthia_frame_count = frameCount + 1;
+              ctx.fillText(`FRAMES: ${frameCount}`, 10, 40);
+            }
           }
         }
       }
@@ -196,6 +272,7 @@ export class WorldEngine {
     }
     window.removeEventListener('resize', this.onWindowResize);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
     this.renderer.dispose();
     Logger.info('WorldEngine: Animation loop stopped');
   }

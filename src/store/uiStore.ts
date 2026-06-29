@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 
 interface UIState {
-  activeRightPanelTab: 'thoughts' | 'memories' | 'structure';
+  activeRightPanelTab: 'thoughts' | 'memories' | 'structure' | 'logs';
   exportModalOpen: boolean;
   objectSpawnerOpen: boolean;
   rehydrationModalOpen: boolean;
@@ -13,7 +13,7 @@ interface UIState {
   selectedEntityId: string | null;
 
   // Actions
-  setActiveRightPanelTab: (tab: 'thoughts' | 'memories' | 'structure') => void;
+  setActiveRightPanelTab: (tab: 'thoughts' | 'memories' | 'structure' | 'logs') => void;
   setSelectedEntityId: (id: string | null) => void;
   setExportModalOpen: (open: boolean) => void;
   setObjectSpawnerOpen: (open: boolean) => void;

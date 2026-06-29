@@ -20,6 +20,10 @@ export class InferenceClient {
     this.endpointUrl = url;
   }
 
+  hasEndpoint(): boolean {
+    return !!this.endpointUrl;
+  }
+
   async infer(
     payload: InferPayload,
     onToken: (token: string) => void
@@ -32,7 +36,18 @@ export class InferenceClient {
     let firstTokenTime = 0;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    let timeout: NodeJS.Timeout | null = null;
+
+    const setInactivityTimeout = (ms: number) => {
+      if (timeout) clearTimeout(timeout);
+      timeout = setTimeout(() => {
+        console.warn(`[InferenceClient] Request timed out after ${ms}ms of inactivity.`);
+        controller.abort();
+      }, ms);
+    };
+
+    // Wait up to 120 seconds for the initial connection and first token
+    setInactivityTimeout(120000);
 
     try {
       const response = await fetch(this.endpointUrl, {
@@ -43,10 +58,15 @@ export class InferenceClient {
       });
 
       if (!response.ok) {
-        throw new Error(`Inference request failed: ${response.statusText}`);
+        let body = '';
+        try { body = await response.text(); } catch (_) {}
+        console.error(`[InferenceClient] HTTP ${response.status} ${response.statusText}`);
+        console.error(`[InferenceClient] Response body: ${body}`);
+        throw new Error(`Inference request failed: ${response.status} ${response.statusText} — ${body}`);
       }
 
       const reader = response.body!;
+      let buffer = '';
       let thoughtTokens = '';
       let actionJson = '';
       let isAction = false;
@@ -57,22 +77,47 @@ export class InferenceClient {
         if (firstTokenTime === 0) {
           firstTokenTime = Date.now();
         }
+        // Once we are actively receiving data, allow up to 20 seconds of silence between chunks
+        setInactivityTimeout(20000);
 
         const text = chunk.toString();
 
         if (!isAction) {
-          if (text.includes(separator)) {
-            const parts = text.split(separator);
-            thoughtTokens += parts[0];
-            onToken(parts[0]);
+          buffer += text;
+          const index = buffer.indexOf(separator);
+          if (index !== -1) {
+            const thoughtPart = buffer.substring(0, index);
+            const newThought = thoughtPart.substring(thoughtTokens.length);
+            if (newThought) {
+              onToken(newThought);
+            }
+            thoughtTokens = thoughtPart;
             isAction = true;
-            actionJson += parts.slice(1).join(separator);
+            actionJson = buffer.substring(index + separator.length);
           } else {
-            thoughtTokens += text;
-            onToken(text);
+            // Keep at least separator.length - 1 characters in the buffer to make sure
+            // we don't stream a partial separator.
+            const safeLength = buffer.length - separator.length + 1;
+            if (safeLength > thoughtTokens.length) {
+              const newThought = buffer.substring(thoughtTokens.length, safeLength);
+              onToken(newThought);
+              thoughtTokens = buffer.substring(0, safeLength);
+            }
           }
         } else {
           actionJson += text;
+        }
+      }
+
+      // Fallback: If the stream finished and we never officially saw the separator
+      if (!isAction) {
+        const jsonStart = buffer.indexOf('{');
+        if (jsonStart !== -1) {
+          thoughtTokens = buffer.substring(0, jsonStart);
+          actionJson = buffer.substring(jsonStart);
+          isAction = true;
+        } else {
+          thoughtTokens = buffer;
         }
       }
 
@@ -87,7 +132,9 @@ export class InferenceClient {
         inferenceTime,
       };
     } finally {
-      clearTimeout(timeout);
+      if (timeout) {
+        clearTimeout(timeout);
+      }
     }
   }
 }

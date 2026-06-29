@@ -19,6 +19,7 @@ interface ConnectionState {
 
   // Actions
   setEndpoint: (url: string) => void;
+  setInferenceEndpoint: (url: string) => void;
   setCycleMs: (ms: number) => void;
   setSupabaseConfig: (url: string, key: string) => void;
   setStatus: (status: 'disconnected' | 'connecting' | 'connected' | 'error') => void;
@@ -40,6 +41,7 @@ export const useConnectionStore = create<ConnectionState>()(
       cycleMs: 2000,
 
       setEndpoint: (endpoint) => set({ endpoint }),
+      setInferenceEndpoint: (inferenceEndpoint) => set({ inferenceEndpoint }),
       setCycleMs: (cycleMs) => set({ cycleMs }),
       setSupabaseConfig: (supabaseUrl, supabaseKey) => set({ supabaseUrl, supabaseKey }),
       setStatus: (status) => set({ status }),

@@ -1,21 +1,15 @@
-import { Toaster, toast } from 'sonner';
-import {
-  CheckCircle,
-  Warning,
-  XCircle,
-  Info,
-  type IconProps
-} from '@phosphor-icons/react';
-import { cn } from './Panel';
+import { Toaster } from 'sonner';
+import { useLogStore, type LogLevel } from '../../store/logStore';
 
 /**
- * Custom Toast Provider configuring Sonner.
+ * Custom Toast Provider configuring Sonner (minimal, for overflow/fallback only).
  */
 export const ToastProvider = () => {
   return (
     <Toaster
       position="bottom-right"
       theme="dark"
+      visibleToasts={0}
       toastOptions={{
         className: "!bg-bg-elevated !border-border !text-text-primary !rounded-btn !shadow-none !p-3",
         closeButton: true,
@@ -29,42 +23,33 @@ export const ToastProvider = () => {
   );
 };
 
-interface ToastContentProps {
-  message: string;
-  Icon: React.ForwardRefExoticComponent<IconProps & React.RefAttributes<SVGSVGElement>>;
-  accentColor: string;
-}
-
-const ToastContent: React.FC<ToastContentProps> = ({ message, Icon, accentColor }) => (
-  <div className="flex items-center gap-3 w-full">
-    <div className={cn("w-1 h-6 rounded-full", accentColor)} />
-    <Icon size={18} className={accentColor.replace('bg-', 'text-')} weight="regular" />
-    <span className="text-sm font-sans">{message}</span>
-  </div>
-);
+/**
+ * Helper to strip detailed logs (like JSON or long stack traces) from the UI message.
+ */
+const getUiMessage = (msg: string) => {
+  const parts = msg.split(' — ');
+  return parts[0];
+};
 
 /**
- * Typed toast helper for Synthia.
+ * Typed toast helper — stores all messages in the log panel.
+ * No visual popups; everything goes to the Log tab.
  */
 export const synthiaToast = {
-  success: (msg: string) => toast.custom(() => (
-    <div className="bg-bg-elevated border border-border p-3 rounded-btn w-[320px] shadow-lg">
-      <ToastContent message={msg} Icon={CheckCircle} accentColor="bg-accent-green" />
-    </div>
-  )),
-  warning: (msg: string) => toast.custom(() => (
-    <div className="bg-bg-elevated border border-border p-3 rounded-btn w-[320px] shadow-lg">
-      <ToastContent message={msg} Icon={Warning} accentColor="bg-accent-amber" />
-    </div>
-  )),
-  error: (msg: string) => toast.custom(() => (
-    <div className="bg-bg-elevated border border-border p-3 rounded-btn w-[320px] shadow-lg">
-      <ToastContent message={msg} Icon={XCircle} accentColor="bg-accent-red" />
-    </div>
-  )),
-  info: (msg: string) => toast.custom(() => (
-    <div className="bg-bg-elevated border border-border p-3 rounded-btn w-[320px] shadow-lg">
-      <ToastContent message={msg} Icon={Info} accentColor="bg-accent-blue" />
-    </div>
-  )),
+  success: (msg: string) => {
+    console.log(`%c[LOG ✅ SUCCESS] ${msg}`, 'color: #4ade80; font-weight: bold;');
+    useLogStore.getState().addEntry(getUiMessage(msg), 'success');
+  },
+  warning: (msg: string) => {
+    console.warn(`%c[LOG ⚠️ WARNING] ${msg}`, 'color: #fbbf24; font-weight: bold;');
+    useLogStore.getState().addEntry(getUiMessage(msg), 'warning');
+  },
+  error: (msg: string) => {
+    console.error(`[LOG ❌ ERROR] ${msg}`);
+    useLogStore.getState().addEntry(getUiMessage(msg), 'error');
+  },
+  info: (msg: string) => {
+    console.info(`%c[LOG ℹ️ INFO] ${msg}`, 'color: #60a5fa; font-weight: bold;');
+    useLogStore.getState().addEntry(getUiMessage(msg), 'info');
+  },
 };

@@ -17,7 +17,9 @@ export const BodyControls: React.FC = () => {
     simplifiedSkeleton,
     setSimplifiedSkeleton,
     showDebugJoints,
-    setShowDebugJoints
+    setShowDebugJoints,
+    showAICameraHelper,
+    setShowAICameraHelper
   } = useWorldStore();
 
   return (
@@ -83,6 +85,16 @@ export const BodyControls: React.FC = () => {
             className={`w-8 h-4 rounded-full transition-colors relative ${showDebugJoints ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
           >
             <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${showDebugJoints ? 'left-4.5' : 'left-0.5'}`} />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between py-1">
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">AI Camera Helper</label>
+          <button
+            onClick={() => setShowAICameraHelper(!showAICameraHelper)}
+            className={`w-8 h-4 rounded-full transition-colors relative ${showAICameraHelper ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
+          >
+            <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${showAICameraHelper ? 'left-4.5' : 'left-0.5'}`} />
           </button>
         </div>
 

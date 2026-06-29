@@ -28,24 +28,51 @@ export interface MemoryEntry {
 export class MemoryManager {
   private supabase: SupabaseClient | null = null;
   private mockStore: any[] = [];
+  private ensuredSessions: Set<string> = new Set();
 
   constructor(supabaseUrl: string, supabaseKey: string) {
     if (supabaseUrl && supabaseKey) {
       this.supabase = createClient(supabaseUrl, supabaseKey);
+      console.log('[MemoryManager] Supabase client created');
     } else {
-      console.warn('Supabase not configured — using in-memory mock store. Memories will not persist.');
+      console.warn('[MemoryManager] Supabase not configured — using in-memory mock store. Memories will not persist.');
     }
   }
 
-  async write(entry: MemoryEntry, agentId: string): Promise<void> {
+  private async ensureSession(sessionId: string, agentId: string): Promise<void> {
+    if (!this.supabase || this.ensuredSessions.has(sessionId)) return;
+
+    try {
+      const { error } = await this.supabase
+        .from('sessions')
+        .upsert(
+          { id: sessionId, agent_id: agentId },
+          { onConflict: 'id', ignoreDuplicates: true }
+        );
+
+      if (error) {
+        console.error(`[MemoryManager] Failed to ensure session '${sessionId}':`, error.message, error.code, error.details);
+      } else {
+        this.ensuredSessions.add(sessionId);
+        console.log(`[MemoryManager] Session ensured: ${sessionId}`);
+      }
+    } catch (err) {
+      console.error('[MemoryManager] ensureSession exception:', err);
+    }
+  }
+
+  async write(entry: MemoryEntry, agentId: string): Promise<boolean> {
     try {
       const embedding = await embeddingEngine.embed(entry.thought);
 
       if (!this.supabase) {
         this.mockStore.push({ ...entry, agent_id: agentId, embedding: Array.from(embedding) });
-        console.log('Memory written to mock store:', entry.memory_id);
-        return;
+        console.log('[MemoryManager] Written to mock store:', entry.memory_id);
+        return true;
       }
+
+      // Ensure the session row exists before inserting the memory
+      await this.ensureSession(entry.session_id, agentId);
 
       const { data, error } = await this.supabase
         .from('memories')
@@ -72,13 +99,20 @@ export class MemoryManager {
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        console.error('[MemoryManager] Supabase insert error:', error.message, error.code, error.details, error.hint);
+        return false;
+      }
+
+      console.log(`[MemoryManager] Memory written: ${entry.memory_id} (tier ${entry.tier})`);
 
       if (entry.frame_buffer) {
         this.uploadFrame(data!.id, entry.frame_buffer, agentId, entry.session_id, entry.heartbeat);
       }
+      return true;
     } catch (err) {
-      console.error('Error writing memory:', err);
+      console.error('[MemoryManager] write() exception:', err);
+      return false;
     }
   }
 
@@ -90,7 +124,10 @@ export class MemoryManager {
         .from('synthia-frames')
         .upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
 
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        console.error('[MemoryManager] Frame upload error:', uploadError.message);
+        return;
+      }
 
       const { data: { publicUrl } } = this.supabase.storage
         .from('synthia-frames')
@@ -101,15 +138,16 @@ export class MemoryManager {
         .update({ frame_url: publicUrl })
         .eq('id', memoryId);
 
-      if (updateError) throw updateError;
+      if (updateError) {
+        console.error('[MemoryManager] Frame URL update error:', updateError.message);
+      }
     } catch (err) {
-      console.error('Error uploading frame:', err);
+      console.error('[MemoryManager] uploadFrame exception:', err);
     }
   }
 
   async retrieveRelevant(embedding: Float32Array, agentId: string, limit: number = 5): Promise<any[]> {
     if (!this.supabase) {
-      // Mock simple keyword matching for relevant memories
       return this.mockStore
         .filter(m => m.agent_id === agentId)
         .slice(-limit);
@@ -122,7 +160,7 @@ export class MemoryManager {
     });
 
     if (error) {
-      console.error('Error retrieving relevant memories:', error);
+      console.error('[MemoryManager] retrieveRelevant error:', error.message);
       return [];
     }
     return data || [];
@@ -144,7 +182,7 @@ export class MemoryManager {
       .limit(limit);
 
     if (error) {
-      console.error('Error retrieving recent memories:', error);
+      console.error('[MemoryManager] retrieveRecent error:', error.message);
       return [];
     }
     return data || [];
@@ -153,7 +191,6 @@ export class MemoryManager {
   async pruneOld(): Promise<void> {
     if (!this.supabase) return;
     try {
-      // Get session list ordered by start time
       const { data: sessions, error: sessionError } = await this.supabase
         .from('sessions')
         .select('id')
@@ -164,7 +201,6 @@ export class MemoryManager {
 
       const sessionIds = sessions.map(s => s.id);
 
-      // DELETE tier 3 WHERE session older than 2 sessions ago
       if (sessionIds.length > 2) {
         const oldSessionsT3 = sessionIds.slice(2);
         await this.supabase
@@ -174,7 +210,6 @@ export class MemoryManager {
           .in('session_id', oldSessionsT3);
       }
 
-      // DELETE tier 2 WHERE session older than 20 sessions ago
       if (sessionIds.length > 20) {
         const oldSessionsT2 = sessionIds.slice(20);
         await this.supabase
@@ -184,7 +219,7 @@ export class MemoryManager {
           .in('session_id', oldSessionsT2);
       }
     } catch (err) {
-      console.error('Error pruning old memories:', err);
+      console.error('[MemoryManager] pruneOld error:', err);
     }
   }
 }

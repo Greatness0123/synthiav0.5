@@ -54,6 +54,8 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
   }, []);
 
+  const [reconnectCounter, setReconnectCounter] = React.useState(0);
+
   useEffect(() => {
     if (!endpoint) return;
 
@@ -68,6 +70,15 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
       Logger.info('Connected to coordinator');
       setStatus('connected');
       synthiaToast.success('Connected to coordinator');
+
+      // Automatically sync store configuration to the coordinator on connection
+      const state = useConnectionStore.getState();
+      if (state.inferenceEndpoint) {
+        socket.send(JSON.stringify({ type: 'set_endpoint', data: { url: state.inferenceEndpoint } }));
+      }
+      if (state.supabaseUrl && state.supabaseKey) {
+        socket.send(JSON.stringify({ type: 'set_supabase', data: { url: state.supabaseUrl, key: state.supabaseKey } }));
+      }
     };
 
     socket.onmessage = (event) => {
@@ -76,6 +87,12 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
         switch (type) {
           case 'action':
+            console.log('[Coordinator] Received Action:', data);
+            if (!data.jointOverrides || Object.keys(data.jointOverrides).length === 0) {
+              synthiaToast.info('AI returned an empty action (no movement)');
+            } else {
+              synthiaToast.success(`AI moving ${Object.keys(data.jointOverrides).length} joints`);
+            }
             window.dispatchEvent(new CustomEvent('synthia:action', { detail: data }));
             if (ragdollRef.current) {
               ragdollRef.current.applyJointTargets(data.jointOverrides);
@@ -135,6 +152,10 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
             decrementInjectionQueueCount();
             break;
 
+          case 'memory_saved':
+            synthiaToast.success(`Memory saved: ${data.memoryId} (tier ${data.tier})`);
+            break;
+
           case 'export_progress':
             setExportProgress(data.percent);
             break;
@@ -161,8 +182,13 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
 
     socket.onclose = () => {
-      Logger.info('Disconnected from coordinator');
+      Logger.info('Disconnected from coordinator. Reconnecting in 3 seconds...');
       setStatus('disconnected');
+      
+      // Auto-reconnect cleanly by incrementing the counter
+      setTimeout(() => {
+        setReconnectCounter(c => c + 1);
+      }, 3000);
     };
 
     socket.onerror = () => {
@@ -171,9 +197,11 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
 
     return () => {
+      // Remove onclose handler before closing so we don't trigger auto-reconnect on intentional cleanup
+      socket.onclose = null;
       socket.close();
     };
-  }, [endpoint, setStatus, setMetrics, appendThoughtToken, setCurrentThought, addThought, appendRehydrationToken, setHasRehydrated, addMasteredSkill, incrementHeartbeat, currentRung, setInjectionQueue, setRung]);
+  }, [endpoint, reconnectCounter, setStatus, setMetrics, appendThoughtToken, setCurrentThought, addThought, appendRehydrationToken, setHasRehydrated, addMasteredSkill, incrementHeartbeat, currentRung, setInjectionQueue, setRung]);
 
   return (
     <CoordinatorContext.Provider value={{ sendMessage, setRagdoll }}>

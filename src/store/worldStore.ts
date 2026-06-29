@@ -20,6 +20,10 @@ interface WorldState {
   sessionName: string;
   lightState: 'day' | 'night';
   dayNightCycleMs: number;
+  showFloor: boolean;
+  floorColor: string;
+  showGrid: boolean;
+  showAICameraHelper: boolean;
 
   // Actions
   setGravity: (gravity: number) => void;
@@ -32,6 +36,10 @@ interface WorldState {
   setGodModeOpen: (open: boolean) => void;
   setLightState: (state: 'day' | 'night') => void;
   setDayNightCycleMs: (ms: number) => void;
+  setShowFloor: (show: boolean) => void;
+  setFloorColor: (color: string) => void;
+  setShowGrid: (show: boolean) => void;
+  setShowAICameraHelper: (show: boolean) => void;
   addObject: (obj: WorldObject) => void;
   removeObject: (id: string) => void;
   saveSession: () => void;
@@ -54,6 +62,10 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   sessionName: 'Default Session',
   lightState: 'day',
   dayNightCycleMs: 600000,
+  showFloor: true,
+  floorColor: '#222222',
+  showGrid: true,
+  showAICameraHelper: false,
 
   setGravity: (gravity) => {
     set({ gravity });
@@ -87,6 +99,22 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setGodModeOpen: (godModeOpen) => set({ godModeOpen }),
   setLightState: (lightState) => set({ lightState }),
   setDayNightCycleMs: (dayNightCycleMs) => set({ dayNightCycleMs }),
+  setShowFloor: (showFloor) => {
+    set({ showFloor });
+    get().saveSession();
+  },
+  setFloorColor: (floorColor) => {
+    set({ floorColor });
+    get().saveSession();
+  },
+  setShowGrid: (showGrid) => {
+    set({ showGrid });
+    get().saveSession();
+  },
+  setShowAICameraHelper: (showAICameraHelper) => {
+    set({ showAICameraHelper });
+    get().saveSession();
+  },
   addObject: (obj) => {
     set((state) => ({ objects: [...state.objects, obj] }));
     get().saveSession();
@@ -107,6 +135,10 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       bodyType: state.bodyType,
       simplifiedSkeleton: state.simplifiedSkeleton,
       showDebugJoints: state.showDebugJoints,
+      showFloor: state.showFloor,
+      floorColor: state.floorColor,
+      showGrid: state.showGrid,
+      showAICameraHelper: state.showAICameraHelper,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   },

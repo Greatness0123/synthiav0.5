@@ -59,6 +59,18 @@ export class AgentLoop {
     this.inferenceClient.setEndpoint(url);
   }
 
+  updateSupabase(url: string, key: string) {
+    this.config.supabaseUrl = url;
+    this.config.supabaseKey = key;
+    this.memoryManager = new MemoryManager(url, key);
+    this.motorProgramStore = new MotorProgramStore(url, key);
+    this.payloadBuilder = new PayloadBuilder(this.memoryManager);
+  }
+
+  updateSendToFrontend(sendToFrontend: (message: any) => void) {
+    this.config.sendToFrontend = sendToFrontend;
+  }
+
   async start() {
     if (this.interval) return;
 
@@ -84,11 +96,18 @@ export class AgentLoop {
     console.log(`AgentLoop: Cycle triggered. isProcessing=${this.isProcessing}, hasWorldState=${!!this.lastWorldState}`);
     if (this.isProcessing || !this.lastWorldState) return;
 
-    // Check for injection
-    const { item, queue } = injectionQueue.dequeue(this.config.agentId);
-    if (item) {
-      this.lastWorldState.injected_thought = item;
-      this.config.sendToFrontend({ type: 'injection_queue_update', data: { queue, agentId: this.config.agentId } });
+    if (!this.inferenceClient.hasEndpoint()) {
+      console.log('AgentLoop: Skipping cycle, inference endpoint not set yet.');
+      return;
+    }
+    // Dequeue any pending injection and stamp it onto the world state.
+    // payloadBuilder reads it from worldState.injected_thought.
+    const { item: injectedThought, queue: remainingQueue } = injectionQueue.dequeue(this.config.agentId);
+    if (injectedThought) {
+      this.lastWorldState.injected_thought = injectedThought;
+      // Tell the frontend the injection was consumed so the badge count drops
+      this.config.sendToFrontend({ type: 'injection_queue_update', data: { queue: remainingQueue, agentId: this.config.agentId } });
+      console.log(`AgentLoop: Injection consumed: "${injectedThought}" — ${remainingQueue.length} remaining`);
     }
 
     this.isProcessing = true;
@@ -100,6 +119,7 @@ export class AgentLoop {
       let actionData: any = null;
 
       console.log('AgentLoop: Sending inference request...');
+      console.log(`AgentLoop: Payload summary — frame_len=${payload.frame?.length ?? 0}, audio_len=${payload.audio_pcm?.length ?? 0}, joints=${Object.keys(payload.joints || {}).length}, memories=${(payload.relevant_memories?.length ?? 0) + (payload.recent_working_memories?.length ?? 0)}, endpoint=${this.inferenceClient['endpointUrl']}`);
       while (retries < 3) {
         try {
           result = await this.inferenceClient.infer(payload, (token) => {
@@ -124,11 +144,13 @@ export class AgentLoop {
           });
 
           console.log('AgentLoop: Inference result received. Parsing action...');
+          console.log(`AgentLoop: Raw actionJson (${result.actionJson.length} chars): ${result.actionJson.substring(0, 500)}`);
           actionData = this.parseAndValidateAction(result.actionJson);
           if (actionData) {
-            console.log('AgentLoop: Action parsed successfully');
+            console.log('AgentLoop: Action parsed successfully:', JSON.stringify(actionData).substring(0, 200));
             break;
           }
+          console.warn(`AgentLoop: Action parse failed on attempt ${retries + 1}. Raw JSON was: ${result.actionJson.substring(0, 300)}`);
 
           retries++;
           // If invalid, we could modify payload to ask for correction,
@@ -179,11 +201,25 @@ export class AgentLoop {
       this.config.sendToFrontend({ type: 'error', data: { code: 'CYCLE_ERROR', message: err.message } });
     } finally {
       this.isProcessing = false;
-      this.lastWorldState = null; // Mark as consumed
+      // Do NOT null out lastWorldState — keep the last frame so the cycle can keep running
+      // even if the frontend is slow to send the next world_state.
     }
   }
 
   private pendingCycle: any = null;
+
+  /**
+   * Convert a data URL string (data:image/jpeg;base64,...) to a Buffer for Supabase storage.
+   */
+  private convertFrameToBuffer(frame: any): Buffer | undefined {
+    if (!frame || typeof frame !== 'string') return undefined;
+    try {
+      const base64 = frame.includes(',') ? frame.split(',')[1] : frame;
+      return Buffer.from(base64, 'base64');
+    } catch {
+      return undefined;
+    }
+  }
 
   async handleOutcome(outcome: any) {
     if (!this.pendingCycle) return;
@@ -211,12 +247,16 @@ export class AgentLoop {
       reward_signal: outcome.reward || 0,
       goal_at_time: worldState.goal,
       injected: false, // Set based on payloadBuilder
-      session_id: 'session_default', // Should be passed from world_state
-      frame_buffer: worldState.frame // The frame is expected to be a Buffer (jpeg) from Machine B
+      session_id: worldState.sessionId || `session_${this.config.agentId}`,
+      frame_buffer: this.convertFrameToBuffer(worldState.frame) // Convert data URL to Buffer for storage
     };
 
-    await this.memoryManager.write(memoryEntry, this.config.agentId);
-    this.config.sendToFrontend({ type: 'memory_saved', data: { memoryId: memoryEntry.memory_id, tier: memoryEntry.tier, agentId: this.config.agentId } });
+    const writeOk = await this.memoryManager.write(memoryEntry, this.config.agentId);
+    if (writeOk) {
+      this.config.sendToFrontend({ type: 'memory_saved', data: { memoryId: memoryEntry.memory_id, tier: memoryEntry.tier, agentId: this.config.agentId } });
+    } else {
+      this.config.sendToFrontend({ type: 'error', data: { code: 'MEMORY_WRITE_FAILED', message: `Failed to write memory ${memoryEntry.memory_id} to Supabase`, agentId: this.config.agentId } });
+    }
 
     if (actionData.memory_write.skill_mastered) {
        this.config.sendToFrontend({ type: 'skill_mastered', data: { skillName: actionData.memory_write.skill_mastered, agentId: this.config.agentId } });
@@ -257,7 +297,9 @@ export class AgentLoop {
       }
 
       return data;
-    } catch (e) {
+    } catch (e: any) {
+      console.error(`AgentLoop: JSON parse error — ${e.message}`);
+      console.error(`AgentLoop: Full actionJson that failed: ${jsonStr}`);
       return null;
     }
   }

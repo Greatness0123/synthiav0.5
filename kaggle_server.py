@@ -35,7 +35,7 @@ from pydantic import BaseModel
 MOCK_MODE = os.getenv("MOCK_MODE", "false").lower() == "true"
 
 if not MOCK_MODE:
-    from transformers import Qwen2VLForConditionalGeneration, AutoProcessor, BitsAndBytesConfig, TextIteratorStreamer
+    from transformers import AutoModelForImageTextToText, AutoProcessor, BitsAndBytesConfig, TextIteratorStreamer
     import laion_clap
 
 app = FastAPI()
@@ -46,20 +46,28 @@ processor = None
 clap_model = None
 
 if not MOCK_MODE:
-    print("Loading Qwen2.5-VL-7B-Instruct in 4-bit quantization...")
+    # Define model path - you can change this to your Kaggle attached model path!
+    # e.g., MODEL_PATH = "/kaggle/input/qwen2.5-vl/transformers/7b-instruct/1"
+    MODEL_PATH = "Qwen/Qwen2.5-VL-7B-Instruct" 
+
+    # Auto-detect if attached via Kaggle sidebar (common path)
+    if os.path.exists("/kaggle/input/qwen2.5-vl/transformers/7b-instruct/1"):
+        MODEL_PATH = "/kaggle/input/qwen2.5-vl/transformers/7b-instruct/1"
+
+    print(f"Loading Model from: {MODEL_PATH}")
     bnb_config = BitsAndBytesConfig(
         load_in_4bit=True,
         bnb_4bit_compute_dtype=torch.bfloat16,
         bnb_4bit_quant_type="nf4"
     )
 
-    model = Qwen2VLForConditionalGeneration.from_pretrained(
-        "Qwen/Qwen2.5-VL-7B-Instruct",
+    model = AutoModelForImageTextToText.from_pretrained(
+        MODEL_PATH,
         quantization_config=bnb_config,
         device_map="auto",
         trust_remote_code=True
     )
-    processor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct")
+    processor = AutoProcessor.from_pretrained(MODEL_PATH)
 
     print("Loading CLAP model...")
     clap_model = laion_clap.CLAP_Module(enable_fusion=False)
@@ -87,7 +95,8 @@ class MemoryEntry(BaseModel):
 class InferPayload(BaseModel):
     frame: str                          # base64 JPEG
     audio_pcm: str                      # base64 float32 PCM
-    joints: Dict[str, Any] # simplified
+    joints: Dict[str, Any]             # simplified
+    valid_joints: List[str] = []       # list of valid joint names
     upright_preset: Dict[str, Any]
     heartbeat: int
     light_state: str
@@ -103,6 +112,9 @@ class InferPayload(BaseModel):
     motor_program_library: List[str] = []
     directive_mode: str = 'free_will'
     agent_id: str = 'agent_a'
+
+    class Config:
+        extra = 'ignore'  # Tolerate any extra fields from coordinator
 
 def format_memory(m: Any) -> str:
     # Handle both Pydantic object and dict after payload.dict() conversion
@@ -392,34 +404,41 @@ def load_session_checkpoint() -> dict:
     except FileNotFoundError:
         return {}
 
-# fxTunnel setup
-frpc_config = """
-[common]
-server_addr = fxtun.dev
-server_port = 7000
+# Cloudflare Tunnel setup
+def setup_tunnel():
+    print("Setting up Cloudflare Tunnel (No tokens required)...")
+    os.system("wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O cloudflared")
+    os.system("chmod +x cloudflared")
+    os.system("nohup ./cloudflared tunnel --url http://127.0.0.1:8000 > cloudflared.log 2>&1 &")
+    
+    def wait_and_print_url():
+        import time
+        import re
+        time.sleep(8)
+        try:
+            with open("cloudflared.log", "r") as f:
+                content = f.read()
+                match = re.search(r"https://[-a-zA-Z0-9]+\.trycloudflare\.com", content)
+                if match:
+                    print("\n" + "="*70)
+                    print("✅ TUNNEL READY!")
+                    print("Copy and paste this EXACT link into your God Mode Connection Panel:")
+                    print(f"👉  {match.group(0)}/infer  👈")
+                    print("="*70 + "\n")
+                else:
+                    print("Could not find Cloudflare URL immediately. Check cloudflared.log.")
+        except Exception:
+            pass
 
-[synthia-brain]
-type = http
-local_port = 8000
-custom_domains = synthia-brain.fxtun.dev
-"""
-
-def setup_fxtunnel():
-    print("Setting up fxTunnel...")
-    with open('frpc.ini', 'w') as f:
-        f.write(frpc_config)
-
-    # os.system("wget -q https://github.com/fatedier/frp/releases/download/v0.51.3/frp_0.51.3_linux_amd64.tar.gz")
-    # os.system("tar -xzf frp_0.51.3_linux_amd64.tar.gz")
-    # os.system("./frp_0.51.3_linux_amd64/frpc -c frpc.ini > frpc.log 2>&1 &")
-    print("fxTunnel setup skipped in sandbox.")
+    import threading
+    threading.Thread(target=wait_and_print_url, daemon=True).start()
 
 def run_server():
     print("Starting Uvicorn server on port 8000...")
     uvicorn.run(app, host="0.0.0.0", port=8000, log_level="warning")
 
 if __name__ == "__main__":
-    setup_fxtunnel()
+    setup_tunnel()
 
     server_thread = threading.Thread(target=run_server, daemon=True)
     server_thread.start()

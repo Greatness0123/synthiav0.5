@@ -20,19 +20,18 @@ export const ThoughtBank: React.FC = () => {
       return;
     }
 
-    if (currentThought.length > displayedThought.length) {
-      const interval = setInterval(() => {
-        setDisplayedThought(prev => {
-          if (prev.length < currentThought.length) {
-            return currentThought.slice(0, prev.length + 1);
-          }
-          clearInterval(interval);
-          return prev;
-        });
-      }, 15);
-      return () => clearInterval(interval);
-    }
-  }, [currentThought, displayedThought.length]);
+    const interval = setInterval(() => {
+      setDisplayedThought(prev => {
+        if (prev.length < currentThought.length) {
+          return currentThought.slice(0, prev.length + 1);
+        }
+        clearInterval(interval);
+        return prev;
+      });
+    }, 15);
+
+    return () => clearInterval(interval);
+  }, [currentThought]);
 
   useEffect(() => {
     if (scrollRef.current) {

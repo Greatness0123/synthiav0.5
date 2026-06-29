@@ -12,8 +12,9 @@ import { MemoryViewer } from './components/agent/MemoryViewer';
 import { StructureViewer } from './components/agent/StructureViewer';
 import { GodModePanel } from './components/godmode/GodModePanel';
 import { useUIStore } from './store/uiStore';
-import { Brain, Database, Cube } from '@phosphor-icons/react';
+import { Brain, Database, Cube, ListChecks } from '@phosphor-icons/react';
 import { ExportModal } from './components/export/ExportModal';
+import { LogViewer } from './components/agent/LogViewer';
 import { useEffect } from 'react';
 import * as Tone from 'tone';
 
@@ -44,6 +45,7 @@ function App() {
               { id: 'thoughts', icon: Brain, label: 'Thoughts' },
               { id: 'memories', icon: Database, label: 'Memories' },
               { id: 'structure', icon: Cube, label: 'Structure' },
+              { id: 'logs', icon: ListChecks, label: 'Logs' },
             ].map(({ id, icon: Icon, label }) => (
               <button
                 key={id}
@@ -69,6 +71,7 @@ function App() {
             )}
             {activeRightPanelTab === 'structure' && <StructureViewer />}
             {activeRightPanelTab === 'memories' && <MemoryViewer />}
+            {activeRightPanelTab === 'logs' && <LogViewer />}
           </div>
         </div>
       }
