@@ -41,6 +41,7 @@ export const STRINGS = {
     DATABASE: 'Database',
     GRAVITY: 'GRAVITY',
     FRICTION: 'FRICTION',
+    MOVEMENT_SMOOTHING: 'Movement Smoothing',
     TRAINING_MODE_LABEL: 'TRAINING MODE',
     OBJECT_SPAWNER_TITLE: 'Object Spawner',
     SPAWN_BUTTON: 'Spawn',

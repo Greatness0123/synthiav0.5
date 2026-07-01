@@ -59,6 +59,10 @@ export class AgentLoop {
     this.inferenceClient.setEndpoint(url);
   }
 
+  setProvider(type: string, endpoint: string, apiKey?: string, model?: string) {
+    this.inferenceClient.setProvider(type, endpoint, apiKey, model);
+  }
+
   updateSupabase(url: string, key: string) {
     this.config.supabaseUrl = url;
     this.config.supabaseKey = key;
@@ -119,7 +123,7 @@ export class AgentLoop {
       let actionData: any = null;
 
       console.log('AgentLoop: Sending inference request...');
-      console.log(`AgentLoop: Payload summary — frame_len=${payload.frame?.length ?? 0}, audio_len=${payload.audio_pcm?.length ?? 0}, joints=${Object.keys(payload.joints || {}).length}, memories=${(payload.relevant_memories?.length ?? 0) + (payload.recent_working_memories?.length ?? 0)}, endpoint=${this.inferenceClient['endpointUrl']}`);
+      console.log(`AgentLoop: Payload summary — frame_len=${payload.frame?.length ?? 0}, audio_len=${payload.audio_pcm?.length ?? 0}, joints=${Object.keys(payload.joints || {}).length}, memories=${(payload.relevant_memories?.length ?? 0) + (payload.recent_working_memories?.length ?? 0)}, hasEndpoint=${this.inferenceClient.hasEndpoint()}`);
       while (retries < 3) {
         try {
           result = await this.inferenceClient.infer(payload, (token) => {
@@ -168,6 +172,8 @@ export class AgentLoop {
           data: {
             programSequence: actionData.actions.program_sequence,
             jointOverrides: actionData.actions.joint_overrides,
+            gazeTarget: actionData.gaze_target || null,
+            isInjected: !!this.lastWorldState.injected_thought,
             agentId: this.config.agentId
           }
         });

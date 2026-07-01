@@ -118,7 +118,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         (window as any).__SYNTHIA_PHYSICS_ENGINE__ = physicsEngine;
 
         // Print step progression guide to console
-        console.log(`
+        Logger.info(`
 ╔════════════════════════════════════════════════════════════════════════════╗
 ║  HUMANOID PHYSICS BINDER - STEP-BY-STEP DEBUG INTERFACE                   ║
 ╠════════════════════════════════════════════════════════════════════════════╣
@@ -165,14 +165,18 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
               objectManagerRef.current?.update(eq);
               objectManagerRef.current?.syncVisuals();
             } catch (error) {
-              console.warn("ObjectManager update error caught safely", error);
+              Logger.warn("ObjectManager update error caught safely", error);
             }
           }
 
           if (worldStore.bodyType === 'humanoid' && humanoidBinder) {
             try {
+              humanoidBinder.updateMotorTargets();
               humanoidBinder.syncVisuals();
-              humanoidBinder.renderAICameraHelper(useWorldStore.getState().showAICameraHelper);
+              humanoidBinder.renderAICameraHelper(
+                useWorldStore.getState().showAICameraHelper,
+                worldEngineRef.current?.getCameraManager().getCameraData()
+              );
               const state = humanoidBinder.getJointState();
               lastJointStateRef.current = state;
 
@@ -187,7 +191,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
                 worldEngineRef.current?.getCameraManager().update(headMatrix, headTransform.position);
               }
             } catch (error) {
-              console.warn('HumanoidPhysicsBinder sync failed:', error);
+              Logger.warn('HumanoidPhysicsBinder sync failed:', error);
             }
           } else if (ragdoll) {
             try {
@@ -201,7 +205,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
                 worldEngineRef.current?.getCameraManager().update(undefined, pos);
               }
             } catch (error) {
-              console.warn('Ragdoll state pipeline execution deferred safely:', error);
+              Logger.warn('Ragdoll state pipeline execution deferred safely:', error);
             }
           }
         });
@@ -235,10 +239,19 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
   useEffect(() => {
     if (humanoidPhysicsBinderRef.current) {
-      // @ts-ignore - reaching into private for sync
       humanoidPhysicsBinderRef.current.friction = worldStore.globalFriction;
     }
+    // Also update friction on all spawned objects
+    if (objectManagerRef.current) {
+      objectManagerRef.current.setGlobalFriction(worldStore.globalFriction);
+    }
   }, [worldStore.globalFriction]);
+
+  useEffect(() => {
+    if (humanoidPhysicsBinderRef.current) {
+      humanoidPhysicsBinderRef.current.setLerpSpeed(worldStore.movementSmoothing);
+    }
+  }, [worldStore.movementSmoothing]);
 
   useEffect(() => {
     if (humanoidPhysicsBinderRef.current) {
@@ -276,6 +289,9 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
     const handleDeleteObject = (e: any) => {
       const { id } = e.detail;
+      // Detach TransformControls before removing the object to prevent
+      // "not part of scene graph" errors from the gizmo tracking a removed object.
+      worldEngineRef.current?.getCameraManager().attachTransform(null);
       objectManagerRef.current?.deleteObject(id);
       if (useUIStore.getState().selectedEntityId === id) {
         useUIStore.getState().setSelectedEntityId(null);
@@ -320,6 +336,26 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   useEffect(() => {
     worldEngineRef.current?.getCameraManager().setMode(worldStore.cameraMode);
   }, [worldStore.cameraMode]);
+
+  // Gaze control: listen for synthia:gaze events from CoordinatorContext
+  useEffect(() => {
+    const handleGaze = (e: Event) => {
+      const { gazeTarget } = (e as CustomEvent).detail;
+      const cam = worldEngineRef.current?.getCameraManager();
+      if (!cam) return;
+
+      if (gazeTarget && typeof gazeTarget === 'object' && 'yaw' in gazeTarget && 'pitch' in gazeTarget) {
+        cam.setGazeOffset(gazeTarget.yaw, gazeTarget.pitch);
+      } else if (gazeTarget && typeof gazeTarget === 'object' && 'x' in gazeTarget) {
+        cam.setGazeTarget(gazeTarget);
+      } else {
+        cam.setGazeTarget(null);
+      }
+    };
+
+    window.addEventListener('synthia:gaze', handleGaze);
+    return () => window.removeEventListener('synthia:gaze', handleGaze);
+  }, []);
 
   // Bug 3 Fix: Listen for object spawn events dispatched by ObjectSpawner UI
   useEffect(() => {
@@ -406,9 +442,15 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
   useEffect(() => {
     const handleAction = (e: any) => {
-      const { jointOverrides } = e.detail;
+      const { jointOverrides, programSequence } = e.detail;
+      Logger.info(`[ACTION_PIPELINE] useWorld handling action: jointOverrides=${Object.keys(jointOverrides || {}).length} keys, programSequence=${JSON.stringify(programSequence || [])}`);
       if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
-        humanoidPhysicsBinderRef.current.applyJointTargets(jointOverrides);
+        // Update motor targets for smooth lerping (not instant apply)
+        humanoidPhysicsBinderRef.current.setMotorTargets(jointOverrides);
+        // Execute named motor programs (stand_upright, step_forward, etc.) — instant impulses
+        if (programSequence && Array.isArray(programSequence) && programSequence.length > 0) {
+          humanoidPhysicsBinderRef.current.executeProgramSequence(programSequence);
+        }
       }
     };
 
@@ -420,6 +462,10 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     if (!isReady) return;
 
     const build = async () => {
+      // Detach TransformControls before any cleanup to prevent
+      // "not part of scene graph" errors from the gizmo tracking a removed object.
+      worldEngineRef.current?.getCameraManager().attachTransform(null);
+
       if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
         ragdollBuilderRef.current?.cleanup();
         const binder = humanoidPhysicsBinderRef.current;
@@ -507,6 +553,26 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     update();
   }, [worldStore.lightState]);
 
+  // Escape to deselect + Delete to remove selected object
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      if (e.key === 'Escape') {
+        useUIStore.getState().setSelectedEntityId(null);
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const selectedId = useUIStore.getState().selectedEntityId;
+        if (selectedId) {
+          window.dispatchEvent(new CustomEvent('synthia:deleteObject', { detail: { id: selectedId } }));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   return {
     isReady,
     getRagdoll: () => ragdollBuilderRef.current,
@@ -532,24 +598,16 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       const scene = worldEngineRef.current.getScene();
       const camera = worldEngineRef.current.getCamera();
 
+      // Render main view for user (unchanged)
       renderer.render(scene, camera);
       
-      let frame = "";
-      const pipCanvas = document.getElementById('model-input-pip-canvas') as HTMLCanvasElement;
-      if (pipCanvas) {
-        frame = pipCanvas.toDataURL("image/jpeg", 0.7);
-      } else {
-        frame = renderer.domElement.toDataURL("image/jpeg", 0.7);
-      }
+      // Get AI frame from dedicated 448×448 offscreen capture (raw base64, no prefix)
+      const rawFrame = worldEngineRef.current.getLastAIFrame();
+      // Coordinator expects raw base64 — no data URL prefix needed
+      const frame = rawFrame;
 
-      const base64Length = frame.length - (frame.indexOf(",") + 1);
-      const padding =
-        frame.charAt(frame.length - 2) === "="
-          ? 2
-          : frame.charAt(frame.length - 1) === "="
-            ? 1
-            : 0;
-      const fileSize = base64Length * 0.75 - padding;
+      // Estimate file size: base64 is ~75% of decoded bytes, divide by 1024 for KB
+      const fileSize = (frame.length * 0.75) / 1024;
       
       (window as any)._synthia_connection_store_metrics?.({
         frameSize: fileSize,
@@ -559,10 +617,17 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       const audioBuffer = await audioEngineRef.current.getBuffer();
       const audioPcm = audioBuffer ? btoa(String.fromCharCode(...new Uint8Array(audioBuffer.buffer))) : "";
 
+      // Gather contact forces from the active humanoid/ragdoll
+      let contact_forces: Record<string, any> = {};
+      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+        contact_forces = humanoidPhysicsBinderRef.current.getContactForces();
+      }
+
       return {
         frame,
         joints,
         audio_pcm: audioPcm,
+        contact_forces,
         lightState: worldStore.lightState,
         timestamp: Date.now(),
       };

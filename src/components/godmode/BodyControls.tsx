@@ -5,6 +5,7 @@
 import { useWorldStore } from '../../store/worldStore';
 import { BODY_TYPE_CONFIGS } from '../../constants/bodyTypes';
 import { Button } from '../ui/Button';
+import { Slider } from '../ui/Slider';
 import { STRINGS } from '../../constants/strings';
 import type { BodyType } from '../../types/world';
 
@@ -19,8 +20,21 @@ export const BodyControls: React.FC = () => {
     showDebugJoints,
     setShowDebugJoints,
     showAICameraHelper,
-    setShowAICameraHelper
+    setShowAICameraHelper,
+    movementSmoothing,
+    setMovementSmoothing
   } = useWorldStore();
+
+  const handleResetPose = () => {
+    window.dispatchEvent(new CustomEvent('synthia:action', {
+      detail: {
+        jointOverrides: {},
+        programSequence: ['stand_upright'],
+        gazeTarget: null,
+        agentId: 'agent_a',
+      }
+    }));
+  };
 
   return (
     <div className="p-4 border-t border-border">
@@ -89,7 +103,7 @@ export const BodyControls: React.FC = () => {
         </div>
 
         <div className="flex items-center justify-between py-1">
-          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">AI Camera Helper</label>
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Show All Cameras</label>
           <button
             onClick={() => setShowAICameraHelper(!showAICameraHelper)}
             className={`w-8 h-4 rounded-full transition-colors relative ${showAICameraHelper ? 'bg-accent-blue' : 'bg-bg-elevated'}`}
@@ -98,7 +112,16 @@ export const BodyControls: React.FC = () => {
           </button>
         </div>
 
-        <Button variant="secondary" size="sm" className="w-full text-[10px] uppercase tracking-widest">
+        <Slider
+          label={STRINGS.GOD_MODE.MOVEMENT_SMOOTHING}
+          min={0.05}
+          max={1.0}
+          step={0.01}
+          value={movementSmoothing}
+          onChange={(e) => setMovementSmoothing(parseFloat(e.target.value))}
+        />
+
+        <Button variant="secondary" size="sm" className="w-full text-[10px] uppercase tracking-widest" onClick={handleResetPose}>
           {STRINGS.GOD_MODE.RESET_POSE}
         </Button>
       </div>

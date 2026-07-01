@@ -39,7 +39,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, rightPanel, godMod
           {[
             { mode: 'third_person', icon: Camera, label: '3RD' },
             { mode: 'first_person', icon: VideoCamera, label: '1ST' },
-            { mode: 'model_input', icon: Monitor, label: 'MODEL' },
+            { mode: 'model_input', icon: Monitor, label: '2ND' },
           ].map(({ mode, icon: Icon, label }) => (
             <button
               key={mode}

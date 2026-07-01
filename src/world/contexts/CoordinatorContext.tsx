@@ -6,6 +6,7 @@ import React, { createContext, useContext, useEffect, useRef, useCallback } from
 import { useConnectionStore } from '../../store/connectionStore';
 import { useAgentStore } from '../../store/agentStore';
 import { useUIStore } from '../../store/uiStore';
+import { useLogStore } from '../../store/logStore';
 import { SKILL_RUNGS } from '../../constants/progressionLadder';
 import { synthiaToast } from '../../components/ui/Toast';
 import { logger as Logger } from '../../utils/logger';
@@ -34,6 +35,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     appendThoughtToken,
     setCurrentThought,
     addThought,
+    addMemory,
     appendRehydrationToken,
     setHasRehydrated,
     addMasteredSkill,
@@ -47,6 +49,8 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const setRagdoll = useCallback((ragdoll: RagdollBuilder | null) => {
     ragdollRef.current = ragdoll;
   }, []);
+
+  const lastInjectedRef = useRef(false);
 
   const sendMessage = useCallback((type: string, data: Record<string, unknown>) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) {
@@ -70,11 +74,24 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
       Logger.info('Connected to coordinator');
       setStatus('connected');
       synthiaToast.success('Connected to coordinator');
+      useLogStore.getState().addEntry('Connected to coordinator', 'success');
 
-      // Automatically sync store configuration to the coordinator on connection
+      // Automatically sync full provider config to the coordinator on connection/reconnect.
+      // Always send set_provider (not set_endpoint) so storedProviderConfig is set on the server,
+      // even for kaggle. This ensures agents get the correct config after server restarts.
       const state = useConnectionStore.getState();
-      if (state.inferenceEndpoint) {
-        socket.send(JSON.stringify({ type: 'set_endpoint', data: { url: state.inferenceEndpoint } }));
+      if (state.provider && state.inferenceEndpoint) {
+        const syncMsg = {
+          type: 'set_provider',
+          data: {
+            type: state.provider,
+            endpoint: state.inferenceEndpoint,
+            apiKey: state.providerApiKey || undefined,
+            model: state.providerModel || undefined,
+          }
+        };
+        Logger.info(`[AutoSync] Sending provider config: type=${state.provider}, endpoint=${state.inferenceEndpoint}`);
+        socket.send(JSON.stringify(syncMsg));
       }
       if (state.supabaseUrl && state.supabaseKey) {
         socket.send(JSON.stringify({ type: 'set_supabase', data: { url: state.supabaseUrl, key: state.supabaseKey } }));
@@ -87,13 +104,19 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
         switch (type) {
           case 'action':
-            console.log('[Coordinator] Received Action:', data);
+            Logger.info(`[ACTION_PIPELINE] Received action from coordinator: ${JSON.stringify(data.jointOverrides || {}).substring(0, 100)}`);
+            lastInjectedRef.current = !!data.isInjected;
             if (!data.jointOverrides || Object.keys(data.jointOverrides).length === 0) {
               synthiaToast.info('AI returned an empty action (no movement)');
+              useLogStore.getState().addEntry('Action: empty (no movement)', 'info');
             } else {
-              synthiaToast.success(`AI moving ${Object.keys(data.jointOverrides).length} joints`);
+              const jointCount = Object.keys(data.jointOverrides).length;
+              synthiaToast.success(`AI moving ${jointCount} joints`);
+              useLogStore.getState().addEntry(`Action: moving ${jointCount} joints — [${data.programSequence?.join(', ') || 'none'}]`, 'success');
             }
             window.dispatchEvent(new CustomEvent('synthia:action', { detail: data }));
+            // Dispatch gaze target to CameraManager
+            window.dispatchEvent(new CustomEvent('synthia:gaze', { detail: { gazeTarget: data.gazeTarget } }));
             if (ragdollRef.current) {
               ragdollRef.current.applyJointTargets(data.jointOverrides);
             }
@@ -104,14 +127,19 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
             break;
 
           case 'thought_complete':
+            const thoughtText = useAgentStore.getState().currentThought;
+            if (thoughtText) {
+              useLogStore.getState().addEntry(`Thought: ${thoughtText.substring(0, 200)}`, 'info');
+            }
             addThought({
               id: Math.random().toString(36).substr(2, 9),
               heartbeat: useAgentStore.getState().heartbeat,
-              text: useAgentStore.getState().currentThought,
+              text: thoughtText,
               isStreaming: false,
-              isInjected: false,
+              isInjected: lastInjectedRef.current,
               timestamp: Date.now()
             });
+            lastInjectedRef.current = false;
             setCurrentThought('');
             break;
 
@@ -141,6 +169,10 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
               rtt: data.rtt,
               inferenceTime: data.inferenceTime
             });
+            useLogStore.getState().addEntry(
+              `Inference: ${data.inferenceTime}ms (RTT ${data.rtt}ms)`,
+              data.inferenceTime > 5000 ? 'warning' : 'success'
+            );
             incrementHeartbeat();
             break;
 
@@ -154,6 +186,22 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
           case 'memory_saved':
             synthiaToast.success(`Memory saved: ${data.memoryId} (tier ${data.tier})`);
+            addMemory({
+              id: data.memoryId,
+              memoryId: data.memoryId,
+              heartbeat: useAgentStore.getState().heartbeat,
+              tier: data.tier || 3,
+              daycycle: 'day',
+              lightState: 'day',
+              summary: data.summary || 'Memory saved',
+              thought: '',
+              actionTaken: '',
+              outcome: 'saved',
+              rewardSignal: data.reward || 0,
+              goalAtTime: null,
+              isInjected: false,
+              agentId: data.agentId || 'agent_a',
+            });
             break;
 
           case 'export_progress':
@@ -171,6 +219,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
           case 'error':
             synthiaToast.error(data.message);
+            useLogStore.getState().addEntry(`Error: ${data.message}`, 'error');
             break;
 
           default:
@@ -184,6 +233,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     socket.onclose = () => {
       Logger.info('Disconnected from coordinator. Reconnecting in 3 seconds...');
       setStatus('disconnected');
+      useLogStore.getState().addEntry('Disconnected from coordinator — reconnecting...', 'warning');
       
       // Auto-reconnect cleanly by incrementing the counter
       setTimeout(() => {
@@ -194,6 +244,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     socket.onerror = () => {
       Logger.error('WebSocket error');
       setStatus('error');
+      useLogStore.getState().addEntry('WebSocket connection error', 'error');
     };
 
     return () => {
@@ -201,7 +252,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
       socket.onclose = null;
       socket.close();
     };
-  }, [endpoint, reconnectCounter, setStatus, setMetrics, appendThoughtToken, setCurrentThought, addThought, appendRehydrationToken, setHasRehydrated, addMasteredSkill, incrementHeartbeat, currentRung, setInjectionQueue, setRung]);
+  }, [endpoint, reconnectCounter, setStatus, setMetrics, appendThoughtToken, setCurrentThought, addThought, addMemory, appendRehydrationToken, setHasRehydrated, addMasteredSkill, incrementHeartbeat, currentRung, setInjectionQueue, setRung]);
 
   return (
     <CoordinatorContext.Provider value={{ sendMessage, setRagdoll }}>

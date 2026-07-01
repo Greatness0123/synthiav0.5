@@ -16,6 +16,117 @@ export class PayloadBuilder {
 
   private heartbeatCounter: number = 0;
 
+  /**
+   * Build a natural-language description of active contact forces.
+   * Converts raw impulse magnitudes to qualitative labels.
+   */
+  private buildTactileContext(contactForces: Record<string, any>): string {
+    const entries = Object.entries(contactForces);
+    if (entries.length === 0) return 'No active contact — you are not touching anything.';
+
+    const lines: string[] = [];
+    for (const [bodyPart, data] of entries) {
+      if (!data.contact || !data.impulse_magnitude) continue;
+
+      const mag = data.impulse_magnitude;
+      let label: string;
+      if (mag < 1) label = 'light touch';
+      else if (mag < 5) label = 'moderate force';
+      else if (mag < 20) label = 'firm contact';
+      else label = 'strong ground support';
+
+      const partName = bodyPart
+        .replace('capsule_body', 'body')
+        .replace(/_/g, ' ')
+        .replace('mixamorig', '');
+
+      lines.push(`Your ${partName} is pressing against ${data.touching || 'something'} with ${label} (${mag.toFixed(1)} N·s).`);
+    }
+
+    return lines.length > 0
+      ? lines.join(' ')
+      : 'No active contact — you are not touching anything.';
+  }
+
+  /**
+   * Build a perception summary for spatial grounding when the visual field is uninformative.
+   * Converts joint state + world state to human-readable text.
+   */
+  private buildPerceptionSummary(payload: InferPayload): string {
+    const joints = payload.joints || {};
+
+    // Head orientation → cardinal direction
+    const head = joints['mixamorighead'] || {};
+    const headRotation = head.rotation || [0, 0, 0, 1];
+    const headY = typeof headRotation === 'object' && Array.isArray(headRotation)
+      ? headRotation[1] : 0;
+    // Quaternion Y component → approximate yaw in degrees
+    const yawDeg = Math.round((2 * Math.asin(Math.max(-1, Math.min(1, headY || 0)))) * (180 / Math.PI));
+    let facing = 'forward';
+    if (yawDeg > 45) facing = 'right';
+    else if (yawDeg < -45) facing = 'left';
+    else if (Math.abs(yawDeg) <= 45) facing = 'forward';
+
+    // Hip height → upright detection
+    const hips = joints['mixamorighips'] || {};
+    const hipPos = hips.position || [0, 1, 0];
+    const bodyHeight = Array.isArray(hipPos) ? hipPos[1] : 1;
+    const isFallen = bodyHeight < 0.5;
+
+    // Nearby objects (within 5m of head)
+    const headPos = head.position || [0, 1.6, 0];
+    const nearbyObjects = (payload.objects_in_world || [])
+      .map((obj: any) => {
+        const pos = obj.position || obj.mesh?.position || [0, 0, 0];
+        const dx = (pos.x || pos[0] || 0) - (headPos[0] || 0);
+        const dy = (pos.y || pos[1] || 0) - (headPos[1] || 0);
+        const dz = (pos.z || pos[2] || 0) - (headPos[2] || 0);
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        return { type: obj.type || obj.name || 'object', dist };
+      })
+      .filter((o: any) => o.dist < 5)
+      .sort((a: any, b: any) => a.dist - b.dist)
+      .slice(0, 5);
+
+    const objectLines = nearbyObjects.length > 0
+      ? nearbyObjects.map((o: any) => `${o.type} (${o.dist.toFixed(1)}m away)`).join('\n')
+      : 'None detected nearby';
+
+    // Contact forces
+    const contactForces = payload.contact_forces || {};
+    const contactEntries = Object.entries(contactForces);
+    let contactText = 'No active contact';
+    if (contactEntries.length > 0) {
+      const parts = contactEntries.map(([part, data]: [string, any]) => {
+        if (!data.contact) return null;
+        const mag = data.impulse_magnitude || 0;
+        let label = 'touching';
+        if (mag > 20) label = 'strong ground support';
+        else if (mag > 5) label = 'firm contact';
+        else if (mag > 1) label = 'moderate force';
+        else if (mag > 0.01) label = 'light touch';
+        return `${part.replace('capsule_body', 'body')} ${label} ${data.touching || ''}`;
+      }).filter(Boolean);
+      contactText = parts.length > 0 ? parts.join('; ') : 'No active contact';
+    }
+
+    return `CURRENT BODY STATE:
+Head facing: ${facing} (yaw: ${yawDeg}°)
+Body upright: ${isFallen ? 'NO — I have fallen' : 'YES — standing'}
+Hip height: ${bodyHeight.toFixed(2)}m above floor
+Current heartbeat: ${payload.heartbeat}
+Time of day: ${payload.light_state}
+
+OBJECTS WITHIN 5 METRES:
+${objectLines}
+
+CONTACT FORCES:
+${contactText}
+
+NOTE: The image above shows my current first-person view.
+If the view appears blank or shows only one surface, I am likely facing a wall or the floor. My joint rotation data above tells me where I am even when my visual field is empty.`;
+  }
+
   async build(worldState: any, agentId: string, directives: any): Promise<InferPayload> {
     const contextString = `${worldState.goal || ''} ${(worldState.objects || []).map((o: any) => o.name).join(', ')}`;
     const embedding = await embeddingEngine.embed(contextString);
@@ -27,7 +138,8 @@ export class PayloadBuilder {
     const pendingInjection: string | null = worldState.injected_thought || null;
 
     // --- FIX 1: Strip data URL prefix from frame ---
-    // Frontend sends "data:image/jpeg;base64,<base64>" — Kaggle expects raw base64 only
+    // Frontend sends raw WebP base64 (from 448×448 offscreen capture) — providers expect raw base64 only
+    // If a data URL prefix is present (legacy format), strip it
     let rawFrame: string = worldState.frame || '';
     if (rawFrame.includes(',')) {
       rawFrame = rawFrame.split(',')[1];
@@ -43,7 +155,10 @@ export class PayloadBuilder {
       ? worldState.heartbeat
       : this.heartbeatCounter;
 
-    console.log(`[PayloadBuilder] heartbeat=${heartbeat}, frame_raw_len=${rawFrame.length}, audio_len=${audioPcm.length}, joints=${Object.keys(worldState.joints || {}).length}`);
+    // Contact forces — passed through from the frontend
+    const contactForces: Record<string, any> = worldState.contact_forces || {};
+
+    console.log(`[PayloadBuilder] heartbeat=${heartbeat}, frame_raw_len=${rawFrame.length}, audio_len=${audioPcm.length}, joints=${Object.keys(worldState.joints || {}).length}, contacts=${Object.keys(contactForces).length}`);
 
     const payload: InferPayload = {
       frame: rawFrame,
@@ -65,7 +180,17 @@ export class PayloadBuilder {
       motor_program_library: [],
       directive_mode: directives.mode || 'free_will',
       agent_id: agentId,
+      contact_forces: contactForces,
     };
+
+    // Attach the formatted tactile context string for the prompt builder
+    (payload as any).tactile_context = this.buildTactileContext(contactForces);
+
+    // Gaze context — tell the AI its current gaze direction
+    (payload as any).gaze_context = 'You are currently looking straight ahead. Use gaze_target to look around within your field of view (yaw and pitch in radians, range -0.4 to 0.4).';
+
+    // Perception summary — spatial grounding for when visual field is uninformative
+    (payload as any).perception_summary = this.buildPerceptionSummary(payload);
 
     return payload;
   }

@@ -119,10 +119,11 @@ export class MemoryManager {
   private async uploadFrame(memoryId: string, buffer: Buffer, agentId: string, sessionId: string, heartbeat: number) {
     if (!this.supabase) return;
     try {
-      const path = `${agentId}/${sessionId}/hb_${heartbeat}.jpg`;
+      // Frame is WebP format (captured as 448×448 WebP from dedicated AI render target)
+      const path = `${agentId}/${sessionId}/hb_${heartbeat}.webp`;
       const { error: uploadError } = await this.supabase.storage
         .from('synthia-frames')
-        .upload(path, buffer, { contentType: 'image/jpeg', upsert: true });
+        .upload(path, buffer, { contentType: 'image/webp', upsert: true });
 
       if (uploadError) {
         console.error('[MemoryManager] Frame upload error:', uploadError.message);

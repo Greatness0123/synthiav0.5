@@ -53,7 +53,7 @@ export const MemoryViewer: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Badge variant="tertiary" className="text-[9px]">HB {memory.heartbeat}</Badge>
-                    {memory.summary.length > 50 && (
+                    {memory.tier === 1 && (
                       <Bookmark size={12} weight="fill" className="text-accent-teal" />
                     )}
                   </div>

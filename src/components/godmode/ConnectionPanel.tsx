@@ -1,57 +1,108 @@
-import { useState, useEffect } from 'react';
-import { useConnectionStore } from '../../store/connectionStore';
+import { useState, useEffect, useRef } from 'react';
+import { useConnectionStore, type ProviderType } from '../../store/connectionStore';
 import { useCoordinator } from '../../world/hooks/useCoordinator';
-import { Button } from '../ui/Button';
 import { STRINGS } from '../../constants/strings';
 import { CaretDown, CaretUp, Circle, ArrowsClockwise, CheckCircle, WifiHigh } from '@phosphor-icons/react';
 import { synthiaToast } from '../ui/Toast';
 
-/**
- * Controls for endpoint connection and database configuration.
- */
+const PROVIDER_INFO: Record<ProviderType, { label: string; defaultEndpoint: string; defaultModel: string; needsKey: boolean }> = {
+  kaggle:     { label: 'Kaggle / Cloudflare', defaultEndpoint: 'http://localhost:8000/infer', defaultModel: 'Qwen2.5-VL-3B-Instruct', needsKey: false },
+  gemini:     { label: 'Google Gemini',        defaultEndpoint: 'https://generativelanguage.googleapis.com', defaultModel: 'gemini-2.0-flash', needsKey: true },
+  nim:        { label: 'NVIDIA NIM',           defaultEndpoint: 'https://integrate.api.nvidia.com/v1', defaultModel: 'meta/llama-3.1-8b-instruct', needsKey: true },
+  openrouter: { label: 'OpenRouter',           defaultEndpoint: 'https://openrouter.ai/api/v1', defaultModel: 'meta-llama/llama-3.1-8b-instruct', needsKey: true },
+  groq:       { label: 'Groq',                 defaultEndpoint: 'https://api.groq.com/openai/v1', defaultModel: 'llama-3.1-8b-instant', needsKey: true },
+  custom:     { label: 'Custom (OpenAI-compat)', defaultEndpoint: '', defaultModel: '', needsKey: true },
+};
+
+/** Returns true if the endpoint looks like a default/placeholder (not a real remote URL). */
+function isDefaultEndpoint(ep: string, provider: ProviderType): boolean {
+  if (!ep) return true;
+  if (ep === 'http://localhost:8000/infer') return true;
+  if (ep === PROVIDER_INFO[provider]?.defaultEndpoint) return true;
+  return false;
+}
+
 export const ConnectionPanel: React.FC = () => {
   const {
     endpoint, setEndpoint,
     inferenceEndpoint, setInferenceEndpoint,
+    provider, setProvider,
+    providerModel, setProviderModel,
+    setProviderApiKey,
     supabaseUrl, supabaseKey, setSupabaseConfig,
     cycleMs, setCycleMs,
     status, rtt
   } = useConnectionStore();
   const { sendMessage } = useCoordinator();
 
+  // API key kept in local state + sessionStorage (never zustand persist)
+  const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('synthia_api_key') || '');
+
   const [dbExpanded, setDbExpanded] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [sentOk, setSentOk] = useState(false);
 
-  // Reset sentOk badge if user edits the fields
+  // Track whether the user manually changed the provider dropdown (skip on mount)
+  const userChangedProviderRef = useRef(false);
+
+  // When provider changes, auto-fill endpoint and model defaults
+  // ONLY if the current endpoint is still a default/placeholder — never clobber a user-entered URL
   useEffect(() => {
-    setSentOk(false);
-  }, [inferenceEndpoint, supabaseUrl, supabaseKey]);
+    if (!userChangedProviderRef.current) return; // Skip on mount / hydration
+    userChangedProviderRef.current = false;
+
+    const info = PROVIDER_INFO[provider];
+    if (info) {
+      if (info.defaultEndpoint && provider !== 'custom') {
+        setInferenceEndpoint(info.defaultEndpoint);
+      }
+      if (info.defaultModel) {
+        setProviderModel(info.defaultModel);
+      }
+    }
+  }, [provider]);
+
+  // Persist API key to sessionStorage AND zustand store (for auto-sync on reconnect)
+  useEffect(() => {
+    if (apiKey) {
+      sessionStorage.setItem('synthia_api_key', apiKey);
+      setProviderApiKey(apiKey);
+    } else {
+      sessionStorage.removeItem('synthia_api_key');
+      setProviderApiKey('');
+    }
+  }, [apiKey]);
 
   const handleConnect = async () => {
     if (status !== 'connected') {
       synthiaToast.error('Not connected to coordinator. Check the Endpoint URL above.');
       return;
     }
-    if (!inferenceEndpoint) {
-      synthiaToast.error('Please paste your Kaggle/Cloudflare URL into Inference Endpoint.');
+    if (!inferenceEndpoint && provider !== 'custom') {
+      synthiaToast.error('Please enter an inference endpoint URL.');
+      return;
+    }
+    if (PROVIDER_INFO[provider].needsKey && !apiKey) {
+      synthiaToast.error(`API key required for ${PROVIDER_INFO[provider].label}.`);
       return;
     }
 
     setIsSending(true);
     setSentOk(false);
-
-    // Small artificial delay so the spinner is visible
     await new Promise(resolve => setTimeout(resolve, 600));
 
-    sendMessage('set_endpoint', { url: inferenceEndpoint });
+    // Send provider config to coordinator
+    sendMessage('set_provider', {
+      type: provider,
+      endpoint: inferenceEndpoint,
+      apiKey: apiKey || undefined,
+      model: providerModel || undefined,
+    });
     sendMessage('set_supabase', { url: supabaseUrl, key: supabaseKey });
 
     setIsSending(false);
     setSentOk(true);
-    synthiaToast.success('Sent! AI is now connecting to Kaggle...');
-
-    // Auto-clear the success badge after 5 s
+    synthiaToast.success(`Connected to ${PROVIDER_INFO[provider].label}`);
     setTimeout(() => setSentOk(false), 5000);
   };
 
@@ -68,6 +119,9 @@ export const ConnectionPanel: React.FC = () => {
     disconnected: 'bg-bg-elevated border-border',
     error: 'bg-accent-red/10 border-accent-red/30',
   };
+
+  const showApiKey = PROVIDER_INFO[provider].needsKey;
+  const showEndpoint = provider !== 'kaggle' || true; // Always show endpoint
 
   return (
     <div className="p-4 border-t border-border">
@@ -92,16 +146,71 @@ export const ConnectionPanel: React.FC = () => {
           />
         </div>
 
-        {/* Inference / Kaggle URL */}
+        {/* Provider dropdown */}
         <div className="space-y-1.5">
           <label className="text-[10px] uppercase tracking-wider text-text-tertiary">
-            Kaggle Inference Endpoint
+            Inference Provider
+          </label>
+          <div className="relative">
+            <select
+              value={provider}
+              onChange={(e) => {
+                userChangedProviderRef.current = true;
+                setProvider(e.target.value as ProviderType);
+              }}
+              className="w-full h-8 px-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-accent-blue"
+            >
+              {Object.entries(PROVIDER_INFO).map(([key, info]) => (
+                <option key={key} value={key}>{info.label}</option>
+              ))}
+            </select>
+            <CaretDown size={12} className="absolute right-2 top-1/2 -translate-y-1/2 text-text-tertiary pointer-events-none" />
+          </div>
+        </div>
+
+        {/* API Key (conditional) */}
+        {showApiKey && (
+          <div className="space-y-1.5">
+            <label className="text-[10px] uppercase tracking-wider text-text-tertiary">
+              API Key
+              <span className="ml-1 text-text-tertiary/50">(session only)</span>
+            </label>
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="sk-..."
+              className="w-full h-8 px-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-accent-blue"
+            />
+          </div>
+        )}
+
+        {/* Model (for non-Kaggle) */}
+        {provider !== 'kaggle' && (
+          <div className="space-y-1.5">
+            <label className="text-[10px] uppercase tracking-wider text-text-tertiary">
+              Model
+            </label>
+            <input
+              type="text"
+              value={providerModel}
+              onChange={(e) => setProviderModel(e.target.value)}
+              placeholder={PROVIDER_INFO[provider]?.defaultModel || 'model-name'}
+              className="w-full h-8 px-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-accent-blue"
+            />
+          </div>
+        )}
+
+        {/* Inference Endpoint */}
+        <div className="space-y-1.5">
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">
+            {provider === 'kaggle' ? 'Kaggle Inference Endpoint' : 'API Base URL'}
           </label>
           <input
             type="text"
             value={inferenceEndpoint}
             onChange={(e) => setInferenceEndpoint(e.target.value)}
-            placeholder="https://xxxx.trycloudflare.com/infer"
+            placeholder={PROVIDER_INFO[provider]?.defaultEndpoint || 'https://...'}
             className="w-full h-8 px-2 bg-bg-elevated border border-border rounded-btn text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-accent-blue"
           />
         </div>

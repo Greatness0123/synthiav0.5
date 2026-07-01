@@ -44,7 +44,7 @@ export const LogViewer: React.FC = () => {
             <p className="text-[10px] uppercase tracking-widest text-text-tertiary">No log entries yet</p>
           </div>
         )}
-        {entries.map((entry) => {
+        {[...entries].reverse().map((entry) => {
           const { Icon, color, bg } = LEVEL_CONFIG[entry.level];
           return (
             <div

@@ -22,6 +22,9 @@ let supabaseUrl = process.env.SUPABASE_URL || '';
 let supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 let kaggleEndpoint = process.env.KAGGLE_ENDPOINT_URL || '';
 
+// Stored provider config — applied to agents when they are created
+let storedProviderConfig: { type: string; endpoint: string; apiKey?: string; model?: string } | null = null;
+
 if (supabaseUrl && supabaseKey) {
   setupSupabasePing(supabaseUrl, supabaseKey);
 }
@@ -64,6 +67,11 @@ fastify.register(async (fastify) => {
                 supabaseKey
               });
               if (kaggleEndpoint) agent.setEndpoint(kaggleEndpoint);
+              // Apply stored provider config (e.g. Gemini, OpenRouter) if the user connected before the world loaded
+              if (storedProviderConfig) {
+                agent.setProvider(storedProviderConfig.type, storedProviderConfig.endpoint, storedProviderConfig.apiKey, storedProviderConfig.model);
+                console.log(`[Coordinator] Applied stored provider config to new agent ${agentId}: ${storedProviderConfig.type}`);
+              }
               agent.start();
               agents.set(agentId, agent);
             }
@@ -86,6 +94,12 @@ fastify.register(async (fastify) => {
             kaggleEndpoint = data.url;
             // Apply to ALL registered agents (message has no agentId)
             agents.forEach(a => a.setEndpoint(data.url));
+            break;
+
+          case 'set_provider':
+            console.log(`Received set_provider from frontend: type=${data.type}, endpoint=${data.endpoint}, model=${data.model}`);
+            storedProviderConfig = { type: data.type, endpoint: data.endpoint, apiKey: data.apiKey, model: data.model };
+            agents.forEach(a => a.setProvider(data.type, data.endpoint, data.apiKey, data.model));
             break;
 
           case 'set_supabase':

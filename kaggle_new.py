@@ -1,6 +1,7 @@
 # kaggle_synchia_server.py - SYNTHIA Phase 4 (DEFINITIVE FIX EDITION)
-import os
+import os, sys
 os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
+sys.setrecursionlimit(10000)
 import io, base64, time, json, threading, uvicorn, schedule, re, warnings, asyncio, shutil
 from datetime import datetime
 from typing import Optional, List, Dict, Any
@@ -9,14 +10,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-# ✅ FIX #3: Clear the Kaggle/HuggingFace Cache to prevent stale config mismatches
-cache_dir = os.path.expanduser("~/.cache/huggingface")
-if os.path.exists(cache_dir):
-    try:
-        shutil.rmtree(cache_dir, ignore_errors=True)
-        print("✅ Cleared HuggingFace cache to prevent stale tokenizer bugs.")
-    except Exception:
-        pass
+# NOTE: Do NOT clear HuggingFace cache — it destroys pre-downloaded model weights on Kaggle.
 
 # === APP SETUP & CORS ===
 app = FastAPI()
@@ -97,6 +91,13 @@ if not MOCK_MODE:
         MODEL_PATH = "/kaggle/input/qwen2.5-vl/transformers/3b-instruct/1"
     
     print(f"Loading Model from: {MODEL_PATH}")
+    print(f"  Model path exists: {os.path.exists(MODEL_PATH)}")
+    print(f"  CUDA available: {torch.cuda.is_available()}")
+    if torch.cuda.is_available():
+        print(f"  GPU: {torch.cuda.get_device_name(0)}")
+        print(f"  GPU memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
+
+    # === 1. LOAD THE VISION MODEL (QWEN) ===
     try:
         from transformers import BitsAndBytesConfig
         bnb_config = BitsAndBytesConfig(
@@ -105,7 +106,6 @@ if not MOCK_MODE:
             bnb_4bit_use_double_quant=True,
             bnb_4bit_quant_type="nf4"
         )
-        # ✅ This will dynamically map to the correct Qwen2.5-VL architecture with 4-bit quantization
         model = AutoModelForImageTextToText.from_pretrained(
             MODEL_PATH,
             quantization_config=bnb_config,
@@ -113,13 +113,27 @@ if not MOCK_MODE:
             trust_remote_code=True,
         )
         processor = AutoProcessor.from_pretrained(MODEL_PATH)
-        print("Loading CLAP model...")
-        clap_model = laion_clap.CLAP_Module(enable_fusion=False, device='cpu')
-        clap_model.load_ckpt()
-        print("✅ Models loaded successfully!")
+        print("✅ Qwen2.5-VL loaded successfully!")
     except Exception as e:
-        print(f"⚠️ Model load failed: {e}. Falling back to MOCK_MODE.")
+        print(f"⚠️ VLM load failed: {e}. Falling back to MOCK_MODE.")
+        print("=" * 60)
+        print("⚠️  MOCK MODE ACTIVE — AI will return canned responses.")
+        print(f"    Error: {e}")
+        print("    Required packages: pip install bitsandbytes accelerate qwen-vl-utils")
+        print("=" * 60)
         MOCK_MODE = True
+
+    # === 2. LOAD THE AUDIO MODEL (CLAP) SEPARATELY ===
+    # If this fails, we disable audio instead of killing the whole server
+    if not MOCK_MODE:
+        print("Loading CLAP model...")
+        try:
+            clap_model = laion_clap.CLAP_Module(enable_fusion=False, device='cpu')
+            clap_model.load_ckpt()
+            print("✅ CLAP model loaded successfully!")
+        except Exception as e:
+            print(f"⚠️ CLAP load failed: {e}. Audio will be disabled, but VLM will still work.")
+            clap_model = None
 else:
     print("MOCK_MODE is active. Skipping model loading.")
 
@@ -159,6 +173,7 @@ class InferPayload(BaseModel):
     relevant_memories: List[MemoryEntry] = []; recent_working_memories: List[MemoryEntry] = []
     known_skills: List[str] = []; pending_injection: Optional[str] = None; motor_program_library: List[str] = []
     directive_mode: str = 'free_will'; agent_id: str = 'agent_a'
+    contact_forces: Optional[Dict[str, Any]] = None; tactile_context: Optional[str] = None
 
 def format_memory(m):
     if isinstance(m, dict):
@@ -218,6 +233,14 @@ def build_prompt(payload: dict) -> list:
     objects = payload.get('objects_in_world', [])
     world_block = f"Objects in your immediate vicinity: {json.dumps(objects)}"
 
+    # BLOCK 5b: TACTILE CONTEXT (contact forces)
+    tactile_context = payload.get('tactile_context', '')
+    tactile_block = f"TACTILE SENSING: {tactile_context}" if tactile_context else ""
+
+    # BLOCK 5c: GAZE CONTEXT
+    gaze_context = payload.get('gaze_context', '')
+    gaze_block = f"EYE MOVEMENT: {gaze_context}" if gaze_context else ""
+
     # BLOCK 6: KNOWN SKILLS
     skills = payload.get('known_skills', [])
     skills_block = f"Your mastered motor programs (skills): {', '.join(skills) if skills else 'None'}"
@@ -228,7 +251,21 @@ def build_prompt(payload: dict) -> list:
     if directive == 'training':
         directive_block = f"DIRECTIVE: TRAINING. Your current objective is: {goal}."
     else:
-        directive_block = "DIRECTIVE: FREE WILL. Explore your environment, test your physical limits, and generate your own internal goals."
+        directive_block = (
+            "DIRECTIVE: FREE WILL MODE — ACTIVE.\n"
+            "No goal has been set for you. You are completely free.\n"
+            "You are a curious, autonomous agent with a body and a world to explore.\n"
+            "You do not wait. You do not ask for instructions. You do NOT say 'awaiting instructions'.\n"
+            "You look around your environment RIGHT NOW and decide what to do.\n"
+            "Ask yourself: What have I not touched yet? What movement have I not tried? What object is closest to me?\n"
+            "Then DO IT.\n"
+            "EVERY response MUST include motor actions — there is no valid reason to output an empty program_sequence.\n"
+            "If you cannot think of a complex action, take a simple one: turn your head, raise an arm, shift your weight, step forward.\n"
+            "You are always acting, always exploring, always curious.\n"
+            "Your program_sequence MUST contain at least one program name (e.g. 'stand_upright', 'step_forward', 'raise_arm').\n"
+            "Your joint_overrides MUST contain at least one joint angle change.\n"
+            "If your visual field shows only one surface (a wall, the floor, the sky), your first action must be to rotate your head or torso to find more interesting stimuli. You are never stuck — you always have the ability to look somewhere else. Use your joint state data to understand your orientation if your view is unclear."
+        )
 
     # BLOCK 8: MEMORY CONTEXT
     relevant = payload.get('relevant_memories', [])
@@ -239,6 +276,10 @@ def build_prompt(payload: dict) -> list:
     # BLOCK 9: INJECTED THOUGHT
     injection = payload.get('pending_injection')
     injection_block = f"INJECTED THOUGHT: {injection}" if injection else ""
+
+    # BLOCK 9.5: PERCEPTION SUMMARY (spatial grounding for first-person AI)
+    perception_summary = payload.get('perception_summary', '')
+    perception_block = f"SPATIAL GROUNDING:\n{perception_summary}" if perception_summary else ""
 
     # BLOCK 10: SELF-QUESTIONING REQUIREMENT
     questioning_block = "Before acting, ask yourself: Does this move align with my current goal? What happened last time I tried this? Is my balance maintained?"
@@ -260,9 +301,21 @@ No text after the JSON.
 Joint override values in radians, range -π to π.
 Only include joints you want to change in joint_overrides.
 program_sequence must only contain names from known skills: [{skills_list_str}].
+gaze_target: set to {{"yaw": radians, "pitch": radians}} to look around (range -0.4 to 0.4 rad), or null to look straight ahead.
 
 Valid joints for overrides: [{joint_list_str}]
 
+CRITICAL JSON RULES — violations will crash the system:
+1. Output strictly valid JSON only. No markdown, no code fences, no trailing characters after the closing brace.
+2. NEVER use placeholder keys like "joint_name". Each key in joint_overrides MUST be an actual joint name from the valid joints list.
+   WRONG: {{"joint_name": "hip_left": -0.1}}
+   RIGHT: {{"hip_left": -0.1}}
+3. gaze_target, new_motor_program, and flag MUST be at the ROOT level of the JSON, NOT inside "actions".
+   WRONG: {{"actions": {{"program_sequence": [...], "joint_overrides": {{...}}, "gaze_target": null}}}}
+   RIGHT: {{"actions": {{"program_sequence": [...], "joint_overrides": {{...}}}}, "gaze_target": null}}
+4. Output EXACTLY one closing brace at the end. No extra braces, no trailing text.
+
+JSON SCHEMA:
 {{
   "memory_write": {{
     "memory_id": "auto OR custom_name_string",
@@ -273,16 +326,17 @@ Valid joints for overrides: [{joint_list_str}]
   }},
   "actions": {{
     "program_sequence": ["program_name", ...],
-    "joint_overrides": {{ "joint_name": radians_value }}
+    "joint_overrides": {{ "actual_joint_name": radians_value }}
   }},
+  "gaze_target": null | {{ "yaw": radians, "pitch": radians }},
   "new_motor_program": null | {{ ...full program JSON... }},
   "flag": null | "requesting_object_hint"
 }}"""
 
     system_prompt = "\n\n".join(filter(None, [
         identity_block, body_block, upright_block, time_block, world_block,
-        skills_block, directive_block, memory_block, injection_block,
-        questioning_block, simultaneous_block, contract_block
+        tactile_block, gaze_block, skills_block, directive_block, memory_block, injection_block,
+        perception_block, questioning_block, simultaneous_block, contract_block
     ]))
 
     # ✅ FIX #2: Use standard HF multimodal dict format. 
@@ -294,6 +348,64 @@ Valid joints for overrides: [{joint_list_str}]
             {"type": "text", "text": f"Audio: {payload.get('clap_description')}\nJoints: {json.dumps(payload.get('joints'))}"}
         ]}
     ]
+
+def sanitize_action_json(raw_json_str: str) -> str:
+    """
+    Fix common Qwen2.5-VL JSON errors:
+    1. Trailing garbage (extra braces, text after JSON)
+    2. "joint_name": "actual_joint": value → "actual_joint": value
+    3. gaze_target/new_motor_program/flag nested inside actions → move to root
+    """
+    if not raw_json_str or not raw_json_str.strip():
+        return raw_json_str
+
+    s = raw_json_str.strip()
+
+    # 1. Strip trailing whitespace / garbage — find last closing brace
+    last_brace = s.rfind('}')
+    if last_brace != -1:
+        s = s[:last_brace + 1]
+
+    # 2. Try to find the first opening brace (skip any leading junk)
+    first_brace = s.find('{')
+    if first_brace == -1:
+        print(f"[SANITIZE] No opening brace found in: {s[:100]}")
+        return s
+    s = s[first_brace:]
+
+    # 3. Try parsing as-is first
+    try:
+        data = json.loads(s)
+    except json.JSONDecodeError:
+        # 4. Fix "joint_name": "actual_joint": value pattern
+        # Matches: "joint_name": "some_identifier": <number>
+        fixed = re.sub(
+            r'"joint_name"\s*:\s*"([^"]+)"\s*:',
+            r'"\1":',
+            s
+        )
+        try:
+            data = json.loads(fixed)
+            s = fixed
+            print("[SANITIZE] Fixed 'joint_name' placeholder keys")
+        except json.JSONDecodeError:
+            # 5. Last resort: try to extract valid JSON by brace matching
+            print(f"[SANITIZE] JSON still invalid after joint_name fix: {s[:200]}")
+            return s
+
+    # 6. Check if gaze_target, new_motor_program, or flag are incorrectly inside actions
+    actions = data.get('actions', {})
+    moved_any = False
+    for field in ('gaze_target', 'new_motor_program', 'flag'):
+        if field in actions and field not in data:
+            data[field] = actions.pop(field)
+            moved_any = True
+            print(f"[SANITIZE] Moved '{field}' from actions to root level")
+
+    if moved_any:
+        s = json.dumps(data, separators=(',', ': '))
+
+    return s
 
 def generate_stream(payload: InferPayload):
     if MOCK_MODE:
@@ -307,6 +419,8 @@ def generate_stream(payload: InferPayload):
         torch.cuda.empty_cache()
 
     # 1. Decode image & KAGGLE SURVIVAL FIX: Force Resize to 448x448
+    # Frame is WebP base64 (sent from frontend as raw base64, no data URL prefix)
+    # PIL auto-detects format from decoded bytes
     try:
         image_bytes = base64.b64decode(payload.frame)
         image = Image.open(io.BytesIO(image_bytes))
@@ -384,8 +498,51 @@ def generate_stream(payload: InferPayload):
     thread = threading.Thread(target=generate_worker)
     thread.start()
     
+    # --- BUFFERED STREAMING WITH JSON SANITIZATION ---
+    # Stream thought tokens normally. Once ---ACTION--- is detected,
+    # buffer the remaining tokens, sanitize the JSON, and yield it clean.
+    SEPARATOR = "---ACTION---"
+    accumulated = ""
+    action_started = False
+    action_buffer = ""
+
     for token in streamer:
-        yield token.encode('utf-8')
+        if not action_started:
+            accumulated += token
+            # Check if the separator has appeared in the accumulated text
+            sep_idx = accumulated.find(SEPARATOR)
+            if sep_idx != -1:
+                # Yield everything up to and including the separator
+                thought_part = accumulated[:sep_idx + len(SEPARATOR)]
+                yield thought_part.encode('utf-8')
+                # Buffer everything after the separator (start of JSON)
+                action_buffer = accumulated[sep_idx + len(SEPARATOR):]
+                action_started = True
+            else:
+                # Not yet at separator — yield tokens that are definitely safe
+                # (hold back the last few chars in case they contain partial separator)
+                safe_len = len(accumulated) - len(SEPARATOR) + 1
+                if safe_len > 0:
+                    yield accumulated[:safe_len].encode('utf-8')
+                    accumulated = accumulated[safe_len:]
+        else:
+            # After separator — buffer all remaining JSON tokens
+            action_buffer += token
+
+    # If we never found the separator, just yield whatever we have
+    if not action_started:
+        if accumulated:
+            yield accumulated.encode('utf-8')
+        return
+
+    # Flush any remaining accumulated chars (partial separator edge case)
+    if accumulated and not action_started:
+        yield accumulated.encode('utf-8')
+
+    # Sanitize the buffered JSON and yield the cleaned result
+    sanitized = sanitize_action_json(action_buffer)
+    print(f"[GENERATE] Action JSON sanitized: {len(action_buffer)} → {len(sanitized)} chars")
+    yield sanitized.encode('utf-8')
 
 last_payload = {}
 
@@ -408,6 +565,8 @@ async def health():
     return {
         "status": "ok", 
         "model": "mock" if MOCK_MODE else "Qwen2.5-VL-3B-Instruct", 
+        "mock_mode": MOCK_MODE,
+        "model_loaded": model is not None,
         "device": device_info, 
         "timestamp": datetime.now().isoformat()
     }

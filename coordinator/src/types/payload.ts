@@ -24,6 +24,7 @@ export interface InferPayload {
   motor_program_library: string[];
   directive_mode: string;
   agent_id: string;
+  contact_forces?: Record<string, any>;
 }
 
 export interface InferResponse {

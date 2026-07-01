@@ -24,6 +24,7 @@ interface WorldState {
   floorColor: string;
   showGrid: boolean;
   showAICameraHelper: boolean;
+  movementSmoothing: number;
 
   // Actions
   setGravity: (gravity: number) => void;
@@ -40,6 +41,7 @@ interface WorldState {
   setFloorColor: (color: string) => void;
   setShowGrid: (show: boolean) => void;
   setShowAICameraHelper: (show: boolean) => void;
+  setMovementSmoothing: (speed: number) => void;
   addObject: (obj: WorldObject) => void;
   removeObject: (id: string) => void;
   saveSession: () => void;
@@ -66,6 +68,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   floorColor: '#222222',
   showGrid: true,
   showAICameraHelper: false,
+  movementSmoothing: 0.12,
 
   setGravity: (gravity) => {
     set({ gravity });
@@ -115,6 +118,10 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     set({ showAICameraHelper });
     get().saveSession();
   },
+  setMovementSmoothing: (movementSmoothing) => {
+    set({ movementSmoothing });
+    get().saveSession();
+  },
   addObject: (obj) => {
     set((state) => ({ objects: [...state.objects, obj] }));
     get().saveSession();
@@ -139,6 +146,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       floorColor: state.floorColor,
       showGrid: state.showGrid,
       showAICameraHelper: state.showAICameraHelper,
+      movementSmoothing: state.movementSmoothing,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   },

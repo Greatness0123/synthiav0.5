@@ -63,7 +63,7 @@ export const ThoughtBank: React.FC = () => {
           </div>
         )}
 
-        {thoughts.slice().reverse().map((thought) => (
+        {thoughts.map((thought) => (
           <motion.div
             key={thought.id}
             initial={{ opacity: 0, y: 8 }}

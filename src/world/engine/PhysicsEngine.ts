@@ -6,6 +6,24 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { logger as Logger } from '../../utils/logger';
 import { ENVIRONMENT_GROUP, RAGDOLL_GROUP, getCollisionMask } from '../../constants/physics';
 
+export interface ContactForceData {
+  collider1: number;
+  collider2: number;
+  impulse_magnitude: number;
+  contact_normal: [number, number, number];
+  max_force_magnitude: number;
+  started: boolean;
+  lastUpdate: number;
+}
+
+export interface ColliderContactState {
+  inContact: boolean;
+  impulse_magnitude: number;
+  contact_normal: [number, number, number];
+  max_force_magnitude: number;
+  lastUpdate: number;
+}
+
 export class PhysicsEngine {
   private static rapierInitPromise: Promise<void> | null = null;
   private static rapierInitialized = false;
@@ -17,6 +35,11 @@ export class PhysicsEngine {
   public isStepping = false;
   private isMutatingWorld = false;
   private isPhysicsBroken = false;
+
+  // Contact force registry: maps collider handle → accumulated contact state
+  private contactForceRegistry: Map<number, ColliderContactState> = new Map();
+  // Active collision pairs: "handle1:handle2" → { started, lastUpdate }
+  private activeCollisions: Map<string, { started: boolean; lastUpdate: number }> = new Map();
 
   private static async ensureRapierInitialized(): Promise<void> {
     if (PhysicsEngine.rapierInitialized) return;
@@ -50,6 +73,7 @@ export class PhysicsEngine {
 
       const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
       groundColDesc.setCollisionGroups(collisionMask);
+      groundColDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS | RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
 
       this.world.createCollider(groundColDesc, groundRb);
 
@@ -77,6 +101,9 @@ export class PhysicsEngine {
     this.isStepping = true;
     try {
       this.world.step(this.eventQueue);
+
+      // Drain contact force events after each step
+      this.drainContactForceEventsInternal();
     } catch (error) {
       Logger.error('PhysicsEngine: Fatal WASM memory or aliasing fault detected.', error);
       this.isPhysicsBroken = true;
@@ -132,6 +159,116 @@ export class PhysicsEngine {
     return this.eventQueue;
   }
 
+  /**
+   * Drain contact force events from the event queue and update the registry.
+   * Called automatically after each step().
+   */
+  private drainContactForceEventsInternal(): void {
+    if (!this.eventQueue || this.isMutatingWorld || this.isPhysicsBroken) return;
+
+    try {
+      // Drain contact force events — these provide force magnitudes and normals
+      this.eventQueue.drainContactForceEvents((event: any) => {
+        const collider1 = event.collider1();
+        const collider2 = event.collider2();
+        const totalForceMag = event.totalForceMagnitude();
+        const maxForceDir = event.maxForceDirection();
+        const maxForceMag = event.maxForceMagnitude();
+
+        const normal: [number, number, number] = [
+          maxForceDir.x,
+          maxForceDir.y,
+          maxForceDir.z,
+        ];
+
+        const now = Date.now();
+
+        // Update collider1 entry
+        const existing1 = this.contactForceRegistry.get(collider1);
+        if (existing1) {
+          existing1.inContact = true;
+          existing1.impulse_magnitude = totalForceMag;
+          existing1.contact_normal = normal;
+          existing1.max_force_magnitude = maxForceMag;
+          existing1.lastUpdate = now;
+        } else {
+          this.contactForceRegistry.set(collider1, {
+            inContact: true,
+            impulse_magnitude: totalForceMag,
+            contact_normal: normal,
+            max_force_magnitude: maxForceMag,
+            lastUpdate: now,
+          });
+        }
+
+        // Update collider2 entry
+        const existing2 = this.contactForceRegistry.get(collider2);
+        if (existing2) {
+          existing2.inContact = true;
+          existing2.impulse_magnitude = totalForceMag;
+          existing2.contact_normal = [normal[0] * -1, normal[1] * -1, normal[2] * -1];
+          existing2.max_force_magnitude = maxForceMag;
+          existing2.lastUpdate = now;
+        } else {
+          this.contactForceRegistry.set(collider2, {
+            inContact: true,
+            impulse_magnitude: totalForceMag,
+            contact_normal: [normal[0] * -1, normal[1] * -1, normal[2] * -1],
+            max_force_magnitude: maxForceMag,
+            lastUpdate: now,
+          });
+        }
+      });
+
+      // Also drain collision events to track contact begin/end
+      this.eventQueue.drainCollisionEvents((handle1: number, handle2: number, started: boolean) => {
+        const key = handle1 < handle2 ? `${handle1}:${handle2}` : `${handle2}:${handle1}`;
+        const now = Date.now();
+
+        if (started) {
+          this.activeCollisions.set(key, { started: true, lastUpdate: now });
+        } else {
+          this.activeCollisions.delete(key);
+          // Mark colliders as no longer in contact if they have no other active collisions
+          if (!this.hasAnyActiveCollision(handle1)) {
+            const state1 = this.contactForceRegistry.get(handle1);
+            if (state1) state1.inContact = false;
+          }
+          if (!this.hasAnyActiveCollision(handle2)) {
+            const state2 = this.contactForceRegistry.get(handle2);
+            if (state2) state2.inContact = false;
+          }
+        }
+      });
+    } catch (e) {
+      // Silently ignore — contact force draining is best-effort
+    }
+  }
+
+  private hasAnyActiveCollision(handle: number): boolean {
+    for (const [key] of this.activeCollisions) {
+      const [a, b] = key.split(':').map(Number);
+      if (a === handle || b === handle) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Get the contact force registry. Maps collider handle → contact state.
+   * Updated every physics step.
+   */
+  public getContactForceRegistry(): Map<number, ColliderContactState> {
+    return this.contactForceRegistry;
+  }
+
+  /**
+   * Get the collider handle for a given collider.
+   * Returns the raw handle number used in the registry.
+   */
+  public getColliderHandle(collider: RAPIER.Collider): number {
+    return collider.handle;
+  }
+
   public drainEvents(onContact: (handle1: number, handle2: number, started: boolean) => void): void {
     if (this.eventQueue && !this.isMutatingWorld && !this.isPhysicsBroken) {
       try {
@@ -150,6 +287,9 @@ export class PhysicsEngine {
   public flushEventQueue(): void {
     try {
       if (this.eventQueue) this.eventQueue.drainCollisionEvents(() => {});
+      if (this.eventQueue) this.eventQueue.drainContactForceEvents(() => {});
+      this.contactForceRegistry.clear();
+      this.activeCollisions.clear();
     } catch (e) {
       Logger.warn('PhysicsEngine: flushEventQueue failed safely caught', e);
     }

@@ -106,7 +106,7 @@ export class ObjectManager {
     const collider = this.world.createCollider(colDesc, rigidBody);
     collider.setRestitution(preset.restitution);
     collider.setFriction(preset.friction);
-    collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+    collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS | RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
 
     // Environment objects belong to ENVIRONMENT_GROUP and collide with RAGDOLL and ENVIRONMENT
     const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
@@ -161,7 +161,7 @@ export class ObjectManager {
       const colDesc = RAPIER.ColliderDesc.cuboid(width / 2, height / 2, depth / 2);
       colDesc.setTranslation(xOffset, yOffset, zOffset);
       colDesc.setSensor(true);
-      colDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+      colDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS | RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
 
       const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
       colDesc.setCollisionGroups(collisionMask);
@@ -230,6 +230,27 @@ export class ObjectManager {
         restitution: obj.preset.restitution,
       };
     }
+  }
+
+  /**
+   * Update friction on ALL existing objects (called when globalFriction slider changes).
+   */
+  public setGlobalFriction(friction: number): void {
+    this.objects.forEach((obj) => {
+      obj.preset.friction = friction;
+      for (const collider of obj.colliders) {
+        if (collider.isValid()) {
+          collider.setFriction(friction);
+        }
+      }
+      if (obj.mesh) {
+        obj.mesh.userData.physics = {
+          mass: obj.preset.mass,
+          friction,
+          restitution: obj.preset.restitution,
+        };
+      }
+    });
   }
 
   public setObjectPosition(id: string, position: THREE.Vector3, quaternion?: THREE.Quaternion): void {

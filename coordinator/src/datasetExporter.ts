@@ -111,9 +111,9 @@ export class DatasetExporter {
 
       rewards.push(m.reward_signal || 0);
 
-      // Download frames
+      // Download frames (WebP format from Supabase storage)
       if (m.frame_url) {
-        const framePath = path.join(videoDir, `frame_${String(i).padStart(6, '0')}.jpg`);
+        const framePath = path.join(videoDir, `frame_${String(i).padStart(6, '0')}.webp`);
         const res = await fetch(m.frame_url);
         const buffer = await res.arrayBuffer();
         fs.writeFileSync(framePath, Buffer.from(buffer));
@@ -135,7 +135,7 @@ export class DatasetExporter {
     if (frameFiles.length > 0) {
       await new Promise((resolve, reject) => {
         ffmpeg()
-          .input(path.join(videoDir, 'frame_%06d.jpg'))
+          .input(path.join(videoDir, 'frame_%06d.webp'))
           .inputFPS(1) // 1 frame per second for step-by-step view
           .output(path.join(videoDir, 'observation.mp4'))
           .on('end', resolve)

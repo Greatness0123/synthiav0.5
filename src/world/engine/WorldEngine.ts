@@ -26,6 +26,10 @@ export class WorldEngine {
   private floorMesh!: THREE.Mesh;
   private gridHelper!: THREE.GridHelper;
 
+  // Offscreen AI frame (448×448 WebP base64, captured each animation frame)
+  private lastAIFrame: string = '';
+  private _lastPipErrorLog: number = 0;
+
   constructor(container: HTMLElement, physicsEngine: PhysicsEngine) {
     this.container = container;
     this.physicsEngine = physicsEngine;
@@ -195,9 +199,104 @@ export class WorldEngine {
         }
       }
 
-      // Update camera
-      this.cameraManager.update();
+      // onStep already calls cameraManager.update(headMatrix, position) for humanoid mode.
+      // Do NOT call cameraManager.update() here — it would overwrite the head-locked camera
+      // with no-args (falling into the else branch), causing a one-frame flicker.
+
+      // Render AI perception camera into the PiP render target (480×270)
       this.cameraManager.renderHeadCamera(this.scene);
+
+      // Read PiP pixels IMMEDIATELY after rendering to the render target,
+      // before any other render calls that could invalidate the GPU buffer.
+      let pipFrameRead = false;
+      let pipError: string | null = null;
+      try {
+        const pipCanvas = document.getElementById('model-input-pip-canvas') as HTMLCanvasElement;
+        if (!pipCanvas) {
+          pipError = 'PiP canvas element not found in DOM';
+        } else {
+          const ctx = pipCanvas.getContext('2d');
+          if (!ctx) {
+            pipError = 'Could not get 2D context from PiP canvas';
+          } else {
+            const rt = this.cameraManager.getRenderTarget();
+            const width = rt.width;
+            const height = rt.height;
+
+            if (width <= 0 || height <= 0) {
+              pipError = `Invalid render target dimensions: ${width}x${height}`;
+            } else {
+              const buffer = new Uint8Array(width * height * 4);
+              this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, buffer);
+
+              // Check if the read actually returned data (non-zero pixels)
+              let hasNonZero = false;
+              for (let i = 0; i < buffer.length; i += 4) {
+                if (buffer[i] > 0 || buffer[i + 1] > 0 || buffer[i + 2] > 0) {
+                  hasNonZero = true;
+                  break;
+                }
+              }
+
+              const imageData = ctx.createImageData(width, height);
+              // Flip vertically since WebGL reads bottom-up but ImageData is top-down
+              for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                  const srcIdx = (y * width + x) * 4;
+                  const destIdx = ((height - 1 - y) * width + x) * 4;
+                  imageData.data[destIdx] = buffer[srcIdx];
+                  imageData.data[destIdx + 1] = buffer[srcIdx + 1];
+                  imageData.data[destIdx + 2] = buffer[srcIdx + 2];
+                  imageData.data[destIdx + 3] = 255;
+                }
+              }
+              ctx.putImageData(imageData, 0, 0);
+              pipFrameRead = true;
+
+              if (!hasNonZero) {
+                Logger.warn('WorldEngine: PiP read succeeded but all pixels are black — camera may not be positioned yet');
+              }
+
+              if ((window as any)._SYNTHIA_DEBUG_PIP) {
+                ctx.fillStyle = '#fff';
+                ctx.font = '10px monospace';
+                ctx.fillText(`LIVE: ${new Date().toLocaleTimeString()}`, 10, 20);
+                const frameCount = (window as any)._synthia_frame_count || 0;
+                (window as any)._synthia_frame_count = frameCount + 1;
+                ctx.fillText(`FRAMES: ${frameCount}`, 10, 40);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        pipError = err instanceof Error ? err.message : String(err);
+        Logger.warn('WorldEngine: PiP read failed', err);
+      }
+
+      // Always mark frame as available so PiP hides the eye icon,
+      // even if the pixel read failed (shows dark frame instead of placeholder).
+      // The eye SVG is confusing when the system is actually running.
+      {
+        const pipCanvas = document.getElementById('model-input-pip-canvas') as any;
+        if (pipCanvas) pipCanvas._synthia_has_frame = true;
+      }
+
+      // Log PiP errors periodically (not every frame) for debugging
+      if (pipError) {
+        const now = Date.now();
+        if (!this._lastPipErrorLog || now - this._lastPipErrorLog > 10000) {
+          this._lastPipErrorLog = now;
+          Logger.warn(`WorldEngine: PiP capture issue (will retry each frame): ${pipError}`);
+        }
+      }
+
+      // Capture AI frame (448×448 WebP) from the dedicated render target
+      try {
+        this.lastAIFrame = this.cameraManager.captureAIFrame(this.scene);
+      } catch (err) {
+        Logger.warn('WorldEngine: AI frame capture failed', err);
+        // Keep the last successful frame rather than clearing it
+      }
 
       // Update particles
       if (this.particles && time > this.particleTargetTime) {
@@ -217,50 +316,9 @@ export class WorldEngine {
         this.selectionBox.update();
       }
 
-      // Use active camera from manager
+      // Use active camera from manager and render main view to screen
       this.camera = this.cameraManager.getMainCamera();
       this.renderer.render(this.scene, this.camera);
-
-      // Render to PiP canvas if it exists
-      const pipCanvas = document.getElementById('model-input-pip-canvas') as HTMLCanvasElement;
-      if (pipCanvas) {
-        const ctx = pipCanvas.getContext('2d');
-        if (ctx) {
-          const rt = this.cameraManager.getRenderTarget();
-          const width = rt.width;
-          const height = rt.height;
-          
-          // Only read if we have a valid buffer size
-          if (width > 0 && height > 0) {
-            const buffer = new Uint8Array(width * height * 4);
-            this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, buffer);
-            
-            const imageData = ctx.createImageData(width, height);
-            // Flip vertically since WebGL reads bottom-up but ImageData is top-down
-            for (let y = 0; y < height; y++) {
-              for (let x = 0; x < width; x++) {
-                const srcIdx = (y * width + x) * 4;
-                const destIdx = ((height - 1 - y) * width + x) * 4;
-                imageData.data[destIdx] = buffer[srcIdx];
-                imageData.data[destIdx + 1] = buffer[srcIdx + 1];
-                imageData.data[destIdx + 2] = buffer[srcIdx + 2];
-                imageData.data[destIdx + 3] = 255; // Ignore alpha to avoid transparency issues
-              }
-            }
-            ctx.putImageData(imageData, 0, 0);
-            (pipCanvas as any)._synthia_has_frame = true;
-
-            if ((window as any)._SYNTHIA_DEBUG_PIP) {
-              ctx.fillStyle = '#fff';
-              ctx.font = '10px monospace';
-              ctx.fillText(`LIVE: ${new Date().toLocaleTimeString()}`, 10, 20);
-              const frameCount = (window as any)._synthia_frame_count || 0;
-              (window as any)._synthia_frame_count = frameCount + 1;
-              ctx.fillText(`FRAMES: ${frameCount}`, 10, 40);
-            }
-          }
-        }
-      }
     };
     animate(performance.now());
     Logger.info('WorldEngine: Animation loop started');
@@ -291,6 +349,14 @@ export class WorldEngine {
 
   public getRenderer(): THREE.WebGLRenderer {
     return this.renderer;
+  }
+
+  /**
+   * Get the most recently captured AI perception frame (448×448 WebP base64, no prefix).
+   * Updated every animation frame by captureAIFrame().
+   */
+  public getLastAIFrame(): string {
+    return this.lastAIFrame;
   }
 
   public updateLighting(state: 'day' | 'night', transitionProgress: number): void {
