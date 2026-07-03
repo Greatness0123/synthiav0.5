@@ -72,6 +72,25 @@ export class PayloadBuilder {
     const hipPos = hips.position || [0, 1, 0];
     const bodyHeight = Array.isArray(hipPos) ? hipPos[1] : 1;
     const isFallen = bodyHeight < 0.5;
+    // Determine posture from hip height and contact info
+    const contactForces2 = payload.contact_forces || {};
+    const contactCount = Object.values(contactForces2).filter((c: any) => c.contact).length;
+
+    // isGrounded: feet or body touching ground-level surface
+    const isGrounded = contactCount > 0 && bodyHeight < 1.5;
+
+    let postureLabel: string;
+    let situationBlock: string;
+    if (bodyHeight > 0.8) {
+      postureLabel = 'STANDING UPRIGHT';
+      situationBlock = `SITUATION: I am standing on the floor. My feet are on the ground (isGrounded: true). This is normal. Contact sensors indicate floor contact, NOT a ceiling. No emergency action needed.`;
+    } else if (bodyHeight > 0.3) {
+      postureLabel = 'FALLEN — HIP NEAR GROUND';
+      situationBlock = `SITUATION: I have FALLEN. My body is on the FLOOR (hip height ${bodyHeight.toFixed(2)}m). I am NOT trapped against a ceiling. Contact sensors detect the FLOOR beneath me. PRIORITY ACTION: execute 'get_up_from_front' or 'get_up_from_back' motor program to return upright.`;
+    } else {
+      postureLabel = 'PRONE — LYING FLAT';
+      situationBlock = `SITUATION: I am lying flat on the FLOOR (hip height ${bodyHeight.toFixed(2)}m). I am NOT inverted or pressed against a ceiling. This is ground contact. PRIORITY ACTION: execute 'get_up_from_front' or 'get_up_from_back' to stand up.`;
+    }
 
     // Nearby objects (within 5m of head)
     const headPos = head.position || [0, 1.6, 0];
@@ -112,19 +131,23 @@ export class PayloadBuilder {
 
     return `CURRENT BODY STATE:
 Head facing: ${facing} (yaw: ${yawDeg}°)
-Body upright: ${isFallen ? 'NO — I have fallen' : 'YES — standing'}
+Posture: ${postureLabel}
+isGrounded: ${isGrounded}
 Hip height: ${bodyHeight.toFixed(2)}m above floor
 Current heartbeat: ${payload.heartbeat}
 Time of day: ${payload.light_state}
 
+${situationBlock}
+
 OBJECTS WITHIN 5 METRES:
 ${objectLines}
 
-CONTACT FORCES:
+CONTACT FORCES (these are FLOOR contacts, not ceiling):
 ${contactText}
 
 NOTE: The image above shows my current first-person view.
-If the view appears blank or shows only one surface, I am likely facing a wall or the floor. My joint rotation data above tells me where I am even when my visual field is empty.`;
+If the view appears blank or shows only one surface, I am likely facing a wall or the floor. My joint rotation data above tells me where I am even when my visual field is empty.
+IMPORTANT: contacts=1 means ONE surface (the floor) is touching me. This is NORMAL for standing or lying down. It does NOT mean I am trapped against a ceiling.`;
   }
 
   public getHeartbeat(): number {
@@ -195,6 +218,18 @@ If the view appears blank or shows only one surface, I am likely facing a wall o
 
     // Perception summary — spatial grounding for when visual field is uninformative
     (payload as any).perception_summary = this.buildPerceptionSummary(payload);
+
+    const feedback = options.physicalFeedback as any[] | undefined;
+    if (feedback && feedback.length > 0) {
+      (payload as any).physical_feedback = feedback.map(r =>
+        `Your attempt to move ${r.joint} to ${Number(r.requested).toFixed(2)} ` +
+        `radians was physically impossible — your body's limit for ` +
+        `this joint is ${Number(r.limit_min).toFixed(2)} to ${Number(r.limit_max).toFixed(2)} ` +
+        `radians. The joint did not move. Try a smaller adjustment.`
+      ).join(' ');
+    } else {
+      (payload as any).physical_feedback = null;
+    }
 
     return payload;
   }

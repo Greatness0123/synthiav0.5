@@ -18,8 +18,18 @@ import { synthiaToast } from '../ui/Toast';
 export const ExportModal: React.FC = () => {
   const { exportModalOpen, setExportModalOpen, exportProgress, setExportProgress } = useUIStore();
   const { sendMessage } = useCoordinator();
-  const { status, supabaseUrl } = useConnectionStore();
+  const { status, supabaseUrl, supabaseKey } = useConnectionStore();
   const { memories, heartbeat } = useAgentStore();
+
+  interface SessionRow {
+    id: string;
+    started_at: string;
+    total_heartbeats: number;
+    body_type: string | null;
+  }
+
+  const [availableSessions, setAvailableSessions] = useState<SessionRow[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
 
   const [format, setFormat] = useState<ExportFormat>('LeRobot');
   const [includeTiers, setIncludeTiers] = useState<number[]>([1, 2, 3]);
@@ -39,6 +49,38 @@ export const ExportModal: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
+    if (!exportModalOpen || scope !== 'session' || !supabaseUrl || !supabaseKey) {
+      setAvailableSessions([]);
+      return;
+    }
+
+    const fetchSessions = async () => {
+      setSessionsLoading(true);
+      try {
+        const res = await fetch(
+          `${supabaseUrl}/rest/v1/sessions?select=id,started_at,total_heartbeats,body_type&order=started_at.desc`,
+          {
+            headers: {
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`,
+            },
+          }
+        );
+        if (!res.ok) throw new Error('Failed to fetch sessions');
+        const data = (await res.json()) as SessionRow[];
+        setAvailableSessions(data);
+      } catch {
+        synthiaToast.error('Could not load sessions from Supabase');
+        setAvailableSessions([]);
+      } finally {
+        setSessionsLoading(false);
+      }
+    };
+
+    fetchSessions();
+  }, [exportModalOpen, scope, supabaseUrl, supabaseKey]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setExportModalOpen(false);
     };
@@ -55,7 +97,7 @@ export const ExportModal: React.FC = () => {
     if (scope === 'heartbeat_range') {
       filtered = filtered.filter(memory => memory.heartbeat >= hbFrom && memory.heartbeat <= hbTo);
     } else if (scope === 'session' && selectedSessions.length > 0) {
-      filtered = filtered.filter(() => selectedSessions.includes('session_default')); // Mock check
+      filtered = filtered.filter((memory) => selectedSessions.includes(memory.sessionId ?? ''));
     }
 
     return filtered.length;
@@ -161,16 +203,25 @@ export const ExportModal: React.FC = () => {
                 {[
                   { id: 'all', label: 'All Sessions' },
                   { id: 'date_range', label: 'Date Range' },
-                  { id: 'session', label: 'Session Picker' },
+                  {
+                    id: 'session',
+                    label: 'Session Picker',
+                    disabled: !supabaseUrl || !supabaseKey,
+                    title: !supabaseUrl || !supabaseKey ? 'Connect Supabase to browse past sessions' : undefined,
+                  },
                   { id: 'heartbeat_range', label: 'Heartbeat Range' },
                 ].map((s) => (
                   <button
                     key={s.id}
-                    onClick={() => setScope(s.id as any)}
+                    onClick={() => !s.disabled && setScope(s.id as ExportConfig['scope'])}
+                    title={s.title}
+                    disabled={s.disabled}
                     className={`px-3 py-2 text-[10px] font-bold uppercase border rounded-btn transition-all ${
                       scope === s.id
                         ? "border-accent-blue bg-accent-blue/5 text-text-primary"
-                        : "border-border text-text-tertiary hover:border-text-secondary"
+                        : s.disabled
+                          ? "border-border text-text-tertiary/40 cursor-not-allowed"
+                          : "border-border text-text-tertiary hover:border-text-secondary"
                     }`}
                   >
                     {s.label}
@@ -222,21 +273,46 @@ export const ExportModal: React.FC = () => {
                     exit={{ height: 0, opacity: 0 }}
                     className="pt-2"
                   >
-                    <div className="max-h-32 overflow-y-auto border border-border rounded-btn bg-bg-elevated/10">
-                      {/* Mocked session row */}
-                      <label className="flex items-center gap-3 p-2 hover:bg-bg-elevated/20 cursor-pointer border-b border-border last:border-0">
-                        <input
-                          type="checkbox"
-                          checked={selectedSessions.includes('session_default')}
-                          onChange={() => setSelectedSessions(prev => prev.includes('session_default') ? [] : ['session_default'])}
-                          className="accent-accent-blue"
-                        />
-                        <div className="flex flex-col">
-                          <span className="text-[10px] font-mono text-text-primary">session_default</span>
-                          <span className="text-[9px] text-text-tertiary">2024-05-20 · {memories.length} memories</span>
-                        </div>
-                      </label>
-                    </div>
+                    {!supabaseUrl || !supabaseKey ? (
+                      <div
+                        className="p-3 text-[10px] text-text-tertiary border border-border rounded-btn"
+                        title="Connect Supabase to browse past sessions"
+                      >
+                        Session picker requires Supabase — connect in the Connection panel.
+                      </div>
+                    ) : sessionsLoading ? (
+                      <div className="p-3 text-[10px] text-text-tertiary">Loading sessions…</div>
+                    ) : availableSessions.length === 0 ? (
+                      <div className="p-3 text-[10px] text-text-tertiary">No past sessions found.</div>
+                    ) : (
+                      <div className="max-h-32 overflow-y-auto border border-border rounded-btn bg-bg-elevated/10">
+                        {availableSessions.map((session) => (
+                          <label
+                            key={session.id}
+                            className="flex items-center gap-3 p-2 hover:bg-bg-elevated/20 cursor-pointer border-b border-border last:border-0"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedSessions.includes(session.id)}
+                              onChange={() =>
+                                setSelectedSessions((prev) =>
+                                  prev.includes(session.id)
+                                    ? prev.filter((id) => id !== session.id)
+                                    : [...prev, session.id]
+                                )
+                              }
+                              className="accent-accent-blue"
+                            />
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-mono text-text-primary">{session.id}</span>
+                              <span className="text-[9px] text-text-tertiary">
+                                {new Date(session.started_at).toLocaleString()} · {session.total_heartbeats ?? 0} heartbeats · {session.body_type ?? 'unknown'}
+                              </span>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>

@@ -23,6 +23,8 @@ export class ObjectManager {
   private scene: THREE.Scene;
   private objects: Map<string, WorldObject> = new Map();
   private audioEngine: AudioEngine;
+  /** Skip physics→visual sync while TransformControls is dragging this object. */
+  private draggingObjectId: string | null = null;
 
   constructor(world: RAPIER.World, scene: THREE.Scene, audioEngine: AudioEngine) {
     this.world = world;
@@ -34,6 +36,125 @@ export class ObjectManager {
 
   public setEventCallback(cb: (type: string, data: any) => void) {
     this.eventCallback = cb;
+  }
+
+  public setDraggingObject(id: string | null): void {
+    this.draggingObjectId = id;
+  }
+
+  /** Collect world-space vertices from all meshes under a root. */
+  private collectMeshGeometry(root: THREE.Object3D): { vertices: Float32Array; indices: Uint32Array } {
+    const vertices: number[] = [];
+    const indices: number[] = [];
+    let vertexOffset = 0;
+
+    root.updateMatrixWorld(true);
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !child.geometry) return;
+      const geo = child.geometry;
+      const posAttr = geo.getAttribute('position');
+      if (!posAttr) return;
+
+      const matrix = child.matrixWorld;
+      const tmp = new THREE.Vector3();
+
+      for (let i = 0; i < posAttr.count; i++) {
+        tmp.fromBufferAttribute(posAttr, i).applyMatrix4(matrix);
+        vertices.push(tmp.x, tmp.y, tmp.z);
+      }
+
+      if (geo.index) {
+        for (let i = 0; i < geo.index.count; i++) {
+          indices.push(geo.index.getX(i) + vertexOffset);
+        }
+      } else {
+        for (let i = 0; i < posAttr.count; i++) {
+          indices.push(vertexOffset + i);
+        }
+      }
+      vertexOffset += posAttr.count;
+    });
+
+    return {
+      vertices: new Float32Array(vertices),
+      indices: new Uint32Array(indices),
+    };
+  }
+
+  /**
+   * Spawn a user-uploaded GLTF/GLB model with physics colliders.
+   */
+  public spawnCustomModel(
+    modelGroup: THREE.Group,
+    name: string,
+    position: THREE.Vector3,
+    options: { isTerrain: boolean; mass?: number; friction?: number; restitution?: number }
+  ): WorldObject | null {
+    const id = Math.random().toString(36).substring(2, 9);
+    const mass = options.isTerrain ? 0 : (options.mass ?? 1);
+    const friction = options.friction ?? 0.5;
+    const restitution = options.restitution ?? 0.2;
+
+    const group = modelGroup.clone(true);
+    group.position.copy(position);
+    group.name = name;
+    group.userData.isSynthiaPrimitive = true;
+    group.userData.objectId = id;
+    group.userData.isCustomUpload = true;
+    group.userData.physics = { mass, friction, restitution };
+    this.scene.add(group);
+
+    const rbDesc = mass > 0 ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.fixed();
+    rbDesc.setTranslation(position.x, position.y, position.z);
+    const rigidBody = this.world.createRigidBody(rbDesc);
+
+    const { vertices, indices } = this.collectMeshGeometry(group);
+    let colDesc: RAPIER.ColliderDesc | null = null;
+
+    if (options.isTerrain && vertices.length >= 9 && indices.length >= 3) {
+      colDesc = RAPIER.ColliderDesc.trimesh(vertices, indices);
+    } else if (vertices.length >= 12) {
+      colDesc = RAPIER.ColliderDesc.convexHull(vertices);
+    }
+
+    if (!colDesc) {
+      const box = new THREE.Box3().setFromObject(group);
+      const size = box.getSize(new THREE.Vector3());
+      colDesc = RAPIER.ColliderDesc.cuboid(
+        Math.max(size.x / 2, 0.05),
+        Math.max(size.y / 2, 0.05),
+        Math.max(size.z / 2, 0.05)
+      );
+    }
+
+    const collider = this.world.createCollider(colDesc, rigidBody);
+    collider.setRestitution(restitution);
+    collider.setFriction(friction);
+    collider.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS | RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
+    const collisionMask = getCollisionMask(ENVIRONMENT_GROUP, RAGDOLL_GROUP | ENVIRONMENT_GROUP);
+    collider.setCollisionGroups(collisionMask);
+
+    const preset: ObjectPreset = {
+      id: `custom_${id}`,
+      name,
+      category: options.isTerrain ? 'Terrain' : 'Primitives',
+      icon: 'Cube',
+      mass,
+      friction,
+      restitution,
+    };
+
+    const worldObject: WorldObject = {
+      id,
+      name,
+      preset,
+      mesh: group,
+      rigidBody,
+      colliders: [collider],
+    };
+
+    this.objects.set(id, worldObject);
+    return worldObject;
   }
 
   public spawnObject(presetId: string, position: THREE.Vector3): WorldObject | null {
@@ -315,6 +436,7 @@ export class ObjectManager {
 
   public syncVisuals() {
     this.objects.forEach((obj) => {
+      if (obj.id === this.draggingObjectId) return;
       if (obj.rigidBody && obj.rigidBody.isValid() && obj.preset.mass > 0) {
         const pos = obj.rigidBody.translation();
         const rot = obj.rigidBody.rotation();

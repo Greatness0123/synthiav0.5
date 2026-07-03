@@ -5,6 +5,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { logger as Logger } from '../../utils/logger';
 import { ENVIRONMENT_GROUP, RAGDOLL_GROUP, getCollisionMask } from '../../constants/physics';
+import {
+  MAX_ANGULAR_VELOCITY,
+  MAX_LINEAR_VELOCITY,
+} from '../../constants/anatomicalLimits';
 
 export interface ContactForceData {
   collider1: number;
@@ -40,6 +44,9 @@ export class PhysicsEngine {
   private contactForceRegistry: Map<number, ColliderContactState> = new Map();
   // Active collision pairs: "handle1:handle2" → { started, lastUpdate }
   private activeCollisions: Map<string, { started: boolean; lastUpdate: number }> = new Map();
+
+  // Bodies that receive per-step velocity clamping (humanoid capsule, ragdoll parts)
+  private velocityClampBodies: Set<RAPIER.RigidBody> = new Set();
 
   private static async ensureRapierInitialized(): Promise<void> {
     if (PhysicsEngine.rapierInitialized) return;
@@ -102,6 +109,8 @@ export class PhysicsEngine {
     try {
       this.world.step(this.eventQueue);
 
+      this.clampRegisteredBodyVelocities();
+
       // Drain contact force events after each step
       this.drainContactForceEventsInternal();
     } catch (error) {
@@ -110,6 +119,43 @@ export class PhysicsEngine {
       this.isReady = false;
     } finally {
       this.isStepping = false;
+    }
+  }
+
+  public registerVelocityClampBody(body: RAPIER.RigidBody): void {
+    this.velocityClampBodies.add(body);
+  }
+
+  public unregisterVelocityClampBody(body: RAPIER.RigidBody): void {
+    this.velocityClampBodies.delete(body);
+  }
+
+  private clampRegisteredBodyVelocities(): void {
+    for (const body of this.velocityClampBodies) {
+      if (!body.isValid()) {
+        this.velocityClampBodies.delete(body);
+        continue;
+      }
+
+      const linvel = body.linvel();
+      const speed = Math.sqrt(linvel.x ** 2 + linvel.y ** 2 + linvel.z ** 2);
+      if (speed > MAX_LINEAR_VELOCITY) {
+        const scale = MAX_LINEAR_VELOCITY / speed;
+        body.setLinvel(
+          { x: linvel.x * scale, y: linvel.y * scale, z: linvel.z * scale },
+          true
+        );
+      }
+
+      const angvel = body.angvel();
+      const angSpeed = Math.sqrt(angvel.x ** 2 + angvel.y ** 2 + angvel.z ** 2);
+      if (angSpeed > MAX_ANGULAR_VELOCITY) {
+        const scale = MAX_ANGULAR_VELOCITY / angSpeed;
+        body.setAngvel(
+          { x: angvel.x * scale, y: angvel.y * scale, z: angvel.z * scale },
+          true
+        );
+      }
     }
   }
 

@@ -39,11 +39,25 @@ export const StatusBar: React.FC = () => {
         <span className="text-[10px] font-mono text-text-secondary uppercase">{status}</span>
       </div>
 
-      <Metric label={STRINGS.STATUS.RTT} value={`${rtt}ms`} colorClass={getMetricColor(rtt)} />
-      <Metric label={STRINGS.STATUS.INFERENCE} value={`${inferenceTime}s`} colorClass={getMetricColor(inferenceTime * 1000)} />
-      <Metric label={STRINGS.STATUS.FRAME} value={`${(frameSize / 1024).toFixed(1)}KB`} />
-      <Metric label={STRINGS.STATUS.CYCLE} value={`${(cycleMs / 1000).toFixed(1)}s`} />
-      <Metric label={STRINGS.STATUS.FPS} value={Math.round(fps)} />
+      <Metric
+        label={STRINGS.STATUS.RTT}
+        value={rtt != null && rtt > 0 ? `${rtt}ms` : '—'}
+        colorClass={getMetricColor(rtt || 0)}
+      />
+      <Metric
+        label={STRINGS.STATUS.INFERENCE}
+        value={inferenceTime != null && inferenceTime > 0 ? `${(inferenceTime / 1000).toFixed(2)}s` : '—'}
+        colorClass={getMetricColor(inferenceTime || 0)}
+      />
+      <Metric
+        label={STRINGS.STATUS.FRAME}
+        value={frameSize != null && frameSize > 0 ? `${(frameSize / 1024).toFixed(1)}KB` : '—'}
+      />
+      <Metric
+        label={STRINGS.STATUS.CYCLE}
+        value={cycleMs != null ? `${(cycleMs / 1000).toFixed(1)}s` : '—'}
+      />
+      <Metric label={STRINGS.STATUS.FPS} value={fps != null && fps > 0 ? Math.round(fps) : '—'} />
       <Metric label={STRINGS.STATUS.HEARTBEAT} value={heartbeat} />
       <Metric label={STRINGS.STATUS.LIGHT} value={lightState.toUpperCase()} />
     </div>

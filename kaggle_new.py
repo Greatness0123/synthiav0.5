@@ -305,22 +305,34 @@ Your thought stream comes FIRST.
 After your thought stream write exactly: ---ACTION---
 Then the JSON block.
 No text after the JSON.
-Joint override values in radians, range -π to π.
+
+== JOINT ANGLES — CRITICAL RULES ==
+Joint values MUST be plain numbers in DEGREES (e.g. 15, -30, 90). NOT radians. NOT arrays. NOT quaternions.
+DO NOT output arrays like [0.1, 0, 0, 0.99] — that will cause instant physical collapse.
+Only a single number per joint is accepted: the rotation in degrees around its primary axis.
+Hard anatomical limits enforced by the physics engine (values outside will be clamped):
+  - Spine segments (spine, lumbar, thoracic): -15 to +15 degrees
+  - Neck / cervical: -60 to +60 degrees
+  - Head: -45 to +45 degrees
+  - Knee (leg): -150 to 0 degrees (flexion only)
+  - Elbow / forearm: -145 to 0 degrees
+  - Hip (upleg): -120 to +120 degrees
+  - Shoulder: -180 to +180 degrees
 Only include joints you want to change in joint_overrides.
 program_sequence must only contain names from known skills: [{skills_list_str}].
-gaze_target: set to {{"yaw": radians, "pitch": radians}} to look around (range -0.4 to 0.4 rad), or null to look straight ahead.
+gaze_target: set to {{"yaw": degrees, "pitch": degrees}} to look around (range -25 to +25 degrees), or null to look straight ahead.
 
 Valid joints for overrides: [{joint_list_str}]
 
 CRITICAL JSON RULES — violations will crash the system:
 1. Output strictly valid JSON only. No markdown, no code fences, no trailing characters after the closing brace.
-2. NEVER use placeholder keys like "joint_name". Each key in joint_overrides MUST be an actual joint name from the valid joints list.
-   WRONG: {{"joint_name": "hip_left": -0.1}}
-   RIGHT: {{"hip_left": -0.1}}
-3. gaze_target, new_motor_program, and flag MUST be at the ROOT level of the JSON, NOT inside "actions".
-   WRONG: {{"actions": {{"program_sequence": [...], "joint_overrides": {{...}}, "gaze_target": null}}}}
-   RIGHT: {{"actions": {{"program_sequence": [...], "joint_overrides": {{...}}}}, "gaze_target": null}}
-4. Output EXACTLY one closing brace at the end. No extra braces, no trailing text.
+2. Joint values are PLAIN NUMBERS IN DEGREES. NEVER arrays. NEVER quaternions.
+   WRONG: {{"mixamorigspine": [0, 0, 0, 1]}}
+   WRONG: {{"mixamorigspine": 0.26}}
+   RIGHT: {{"mixamorigspine": 15}}
+3. NEVER use placeholder keys like "joint_name". Each key in joint_overrides MUST be an actual joint name from the valid joints list.
+4. gaze_target, new_motor_program, and flag MUST be at the ROOT level of the JSON, NOT inside "actions".
+5. Output EXACTLY one closing brace at the end. No extra braces, no trailing text.
 
 JSON SCHEMA:
 {{
@@ -333,17 +345,37 @@ JSON SCHEMA:
   }},
   "actions": {{
     "program_sequence": ["program_name", ...],
-    "joint_overrides": {{ "actual_joint_name": radians_value }}
+    "joint_overrides": {{ "actual_joint_name": degrees_value }}
   }},
-  "gaze_target": null | {{ "yaw": radians, "pitch": radians }},
+  "gaze_target": null | {{ "yaw": degrees, "pitch": degrees }},
   "new_motor_program": null | {{ ...full program JSON... }},
   "flag": null | "requesting_object_hint"
 }}"""
 
+    # BLOCK — ENVIRONMENTAL AWARENESS
+    environmental_block = (
+        "Sometimes your visual field may appear as pure darkness or an empty void. "
+        "This can happen if you are looking away from any lit surface, if your body has become disoriented, or during initial setup. "
+        "This is not cause for alarm — use your joint state data (provided in text alongside the image) to understand your body's actual position and orientation even when the image is uninformative. "
+        "If you sense you are disoriented, prioritize returning to your upright_preset joint values as your first action.\n\n"
+        "When you first begin a session, your starting pose is a T-pose (arms extended horizontally to your sides) — this is NOT your natural standing position, it is a default reference pose. "
+        "Your first priority in a new session should be to move your arms down to your sides and settle into your upright_preset stance."
+    )
+
+    physical_feedback = payload.get('physical_feedback')
+    feedback_block = ""
+    if physical_feedback:
+        feedback_block = (
+            f"IMPORTANT: {physical_feedback}\n"
+            "Learn from this. Your body has real physical limits, just like a human's. "
+            "Adjust your understanding of what movements are possible and try a different approach."
+        )
+
     system_prompt = "\n\n".join(filter(None, [
         identity_block, body_block, upright_block, time_block, world_block,
         tactile_block, gaze_block, skills_block, directive_block, memory_block, injection_block,
-        perception_block, questioning_block, simultaneous_block, contract_block
+        perception_block, questioning_block, simultaneous_block, environmental_block,
+        feedback_block, contract_block
     ]))
 
     # ✅ FIX #2: Use standard HF multimodal dict format. 

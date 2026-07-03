@@ -31,6 +31,7 @@ export class AgentLoop {
 
   private directives = { mode: 'free_will', goal: '' };
   private heartbeat = 0;
+  private lastActionFeedback: any[] = [];
 
   constructor(config: AgentLoopConfig) {
     this.config = config;
@@ -53,6 +54,11 @@ export class AgentLoop {
 
   setDirective(mode: string, goal: string) {
     this.directives = { mode, goal };
+  }
+
+  recordActionFeedback(rejected: any[]) {
+    this.lastActionFeedback = rejected;
+    console.log(`AgentLoop: recorded ${rejected.length} rejected joint action(s) for next payload`);
   }
 
   setEndpoint(url: string) {
@@ -143,8 +149,10 @@ export class AgentLoop {
       const payload = await this.payloadBuilder.build(this.lastWorldState, this.config.agentId, {
         motorPrograms: knownPrograms,
         masteredSkills: masteredSkills,
+        physicalFeedback: this.lastActionFeedback,
         ...this.directives
       });
+      this.lastActionFeedback = [];
 
       let result;
       let retries = 0;
@@ -351,20 +359,65 @@ export class AgentLoop {
         return null;
       }
 
-      // Clamp joint overrides
+      // Normalise & convert joint_overrides
+      // The LLM is now instructed to output plain DEGREES.
+      // We convert to radians here and enforce anatomical limits.
+      const DEG_TO_RAD = Math.PI / 180;
       if (data.actions.joint_overrides) {
         for (const joint in data.actions.joint_overrides) {
           let val = data.actions.joint_overrides[joint];
-          if (typeof val === 'number') {
-            data.actions.joint_overrides[joint] = Math.max(-Math.PI, Math.min(Math.PI, val));
-          } else if (Array.isArray(val)) {
-            // Some models output quaternions/arrays instead of radians, skip clamping or extract the first rotation element
-            data.actions.joint_overrides[joint] = typeof val[0] === 'number' ? val[0] : 0;
+
+          if (Array.isArray(val)) {
+            if (val.length === 4) {
+              // Quaternion [x,y,z,w] — extract angle via axis-angle formula
+              const [x, y, z] = val as number[];
+              const axisMag = Math.sqrt(x * x + y * y + z * z);
+              val = 2 * Math.asin(Math.min(1, axisMag));
+              console.warn(`[parseAndValidate] Quaternion [x,y,z,w] for '${joint}' → ${(val as number).toFixed(3)} rad`);
+            } else if (val.length === 3) {
+              // Euler [pitch, yaw, roll] in DEGREES — take the element with the largest absolute value
+              // as the intended primary-axis rotation, then convert to radians.
+              const degrees = (val as number[]).reduce((prev, cur) =>
+                Math.abs(cur) > Math.abs(prev) ? cur : prev, 0);
+              val = degrees * DEG_TO_RAD;
+              console.warn(`[parseAndValidate] Euler array for '${joint}' → picked ${degrees}° → ${(val as number).toFixed(3)} rad`);
+            } else {
+              // Unknown array format — zero out
+              val = 0;
+            }
+          } else if (typeof val === 'number') {
+            // Determine whether the model sent degrees or radians.
+            // Heuristic: if absolute value > Math.PI (3.14), it must be degrees.
+            // Values like 15, -30, 90 are clearly degrees; 0.26 would be radians.
+            // We asked for degrees, so treat any value > 4 as likely degrees.
+            if (Math.abs(val) > Math.PI + 0.1) {
+              val = val * DEG_TO_RAD;
+            }
+            // If value is small (≤ ~3.2) it could already be in radians — keep as-is.
+          } else {
+            val = 0;
           }
+
+          // Final clamp to ±π
+          data.actions.joint_overrides[joint] = Math.max(-Math.PI, Math.min(Math.PI, val as number));
         }
       }
 
-      const gazeTarget = 
+      // Convert gaze_target degrees → radians if present
+      if (data.gaze_target && typeof data.gaze_target === 'object') {
+        const gt = data.gaze_target;
+        if (typeof gt.yaw === 'number' && Math.abs(gt.yaw) > Math.PI + 0.1) {
+          gt.yaw = gt.yaw * DEG_TO_RAD;
+        }
+        if (typeof gt.pitch === 'number' && Math.abs(gt.pitch) > Math.PI + 0.1) {
+          gt.pitch = gt.pitch * DEG_TO_RAD;
+        }
+        // Clamp gaze to ±0.44 rad (~25°)
+        gt.yaw   = Math.max(-0.44, Math.min(0.44, gt.yaw ?? 0));
+        gt.pitch = Math.max(-0.44, Math.min(0.44, gt.pitch ?? 0));
+      }
+
+      const gazeTarget =
         data.gaze_target ||
         data.actions?.gaze_target ||
         null;

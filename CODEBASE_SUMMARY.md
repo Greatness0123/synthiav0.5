@@ -5,11 +5,11 @@
 | File | Purpose |
 |------|---------|
 | `PhysicsEngine.ts` | Wraps Rapier 0.19.3 WASM. Creates world (gravity -9.81), static ground plane, EventQueue (autoDrain=true). Provides guarded `step()`, mutation lock, `drainEvents()`. Exposes `getWorld()` and `getEventQueue()`. |
-| `WorldEngine.ts` | Three.js scene manager. Creates WebGL renderer, ambient+directional lights, floor mesh, grid helper. Animation loop: step physics → update camera → render head camera to PiP render target → capture 448×448 AI frame via `captureAIFrame()` → read pixels to PiP canvas → render main view. Handles click-to-select via raycasting, day/night lighting transitions. Exposes `getLastAIFrame()` for frame capture. |
-| `CameraManager.ts` | Three cameras: third_person (50° FOV), first_person (90°), aiPerception (110°). Two render targets: 480×270 for PiP display, 448×448 for AI frame capture (Qwen2.5-VL native tile size). `captureAIFrame()` renders to dedicated offscreen target, reads pixels with vertical flip correction (OpenGL→canvas), converts to WebP base64. Mode switching. TransformControls for object drag. Gaze offset system: lerp-smoothed (0.1/frame) yaw/pitch offsets applied to camera position and look direction. |
-| `HumanoidPhysicsBinder.ts` | Single-capsule character controller. 4-step build (A: load GLTF, B: create capsule, C: no-op, D: finalize). Capsule velocity for movement + direct bone rotations. `getHeadTransform()` computes eye position from head bone. **Joint lerping system:** `setMotorTargets()` stores target angles, `updateMotorTargets()` called per-frame lerps bones toward targets at configurable speed (default 0.12). Produces smooth continuous movement between 2s AI inference cycles. `executeProgramSequence()` maps program names to capsule impulses. |
+| `WorldEngine.ts` | Three.js scene manager. Animation loop: step physics → update camera → capture 448×448 AI frame via `captureAIFrame()` → throttled PiP store update (~5fps) → render main view. Click-to-select via raycasting. |
+| `CameraManager.ts` | Three cameras + TransformControls (OrbitControls disabled during drag). `captureAIFrame()` → WebP base64. Gaze offset system. |
+| `HumanoidPhysicsBinder.ts` | Single-capsule character controller with bone rotation motors. `setMotorTargets()` validates anatomical limits and returns `{ applied, rejected }`. Velocity clamp registered with PhysicsEngine. `resetPose()` restores spawn + upright_preset. |
 | `RagdollBuilder.ts` | Per-bone ragdoll (non-humanoid body types). Creates Rapier rigid bodies per joint, connects with spherical impulse joints. Orange sphere visualization. |
-| `ObjectManager.ts` | Spawns/despawns world objects (cubes, spheres, pianos, slopes, steps). Drains collision events for piano note playback and button presses. Each object has Rapier rigid body + Three.js mesh. Colliders have both `COLLISION_EVENTS` and `CONTACT_FORCE_EVENTS` enabled so humanoid capsule can feel contact forces. |
+| `ObjectManager.ts` | Spawns/despawns preset and custom-uploaded objects. `spawnCustomModel()` for GLB/GLTF (trimesh terrain, convex hull objects). Skips visual sync during TransformControls drag. |
 | `AudioEngine.ts` | Tone.js piano synthesis (Salamander samples). Streams PCM audio via MediaStreamDestination. Provides `getBuffer()` for AI audio perception and `getStream()` for mic input. |
 | `BalanceMonitor.ts` | Computes Centre of Mass from ragdoll joint masses/positions. Detects falls (CoM X offset > 0.5) and grounded state (pelvis Y < 0.5). Gift-wrapping convex hull for support polygon. |
 | `BreakSignalEvaluator.ts` | Evaluates string conditions for motor phase transitions: `foot_contact`, `com_stable`, `joint_reached:<name>`. Stateless utility. |
@@ -351,3 +351,77 @@ React Component Tree
 | **Accurate Motor Libraries** | The AI knows which motor programs exist rather than seeing an empty list. |
 | **Self-Correction** | Supplying the `upright_preset` allows the AI to reference what standing upright looks like. |
 | **Stable CLAP Encoding** | Omitting empty audio arrays prevents Python crashes on the inference server. |
+
+---
+
+## Physics Realism & Embodiment Session (Jul 2026)
+
+### Anatomical Joint Limits & Velocity Safety (Section 1)
+
+| File | Change |
+|------|--------|
+| `src/constants/anatomicalLimits.ts` | **NEW** — Human ROM limits per joint category (knee, elbow, hip, shoulder, etc.), `clampToAnatomicalLimit()`, `getRagdollJointLimits()`, `MAX_LINEAR_VELOCITY=8`, `MAX_ANGULAR_VELOCITY=12`, `WORLD_BOUNDARY_RADIUS=50` |
+| `HumanoidPhysicsBinder.ts` | `setMotorTargets()` returns `{ applied, rejected }`; clamps targets; removed per-frame velocity accumulation bug; `resetPose()`, `isOutOfWorldBounds()`; capsule no longer locked in rigid mode (allows toppling) |
+| `RagdollBuilder.ts` | Revolute joints use `limitsEnabled` + `limits`; spherical joints get swing/twist limits via `getRagdollJointLimits()` |
+| `PhysicsEngine.ts` | Post-step velocity clamp on registered humanoid/ragdoll bodies |
+| `useWorld.ts` | Auto-reset when humanoid exceeds world boundary radius |
+
+### Action Rejection Feedback Loop (Section 2)
+
+| File | Change |
+|------|--------|
+| `useWorld.ts` | Sends `action_feedback` WebSocket message when joints rejected |
+| `coordinator/agentLoop.ts` | `recordActionFeedback()`, included once in next payload as `physical_feedback` |
+| `coordinator/payloadBuilder.ts` | Builds human-readable rejection strings |
+| `coordinator/server.ts` | Handles `action_feedback` message type |
+| `kaggle_server.py`, `geminiProvider.ts`, `openaiCompatProvider.ts` | Physical feedback + environmental awareness prompt blocks |
+
+### Reset Pose & Full Reset (Section 3)
+
+| File | Change |
+|------|--------|
+| `BodyControls.tsx` | Dispatches `synthia:resetPose` (was incorrectly sending stand_upright action) |
+| `HumanoidPhysicsBinder.resetPose()` | Resets capsule translation/rotation/velocities + bind pose + motor targets to upright_preset |
+| `RagdollBuilder.resetToSpawn()` | Resets ragdoll root position and zeroes velocities |
+| `useWorld.ts` | Shift+R full reset: reset pose + delete all spawned objects |
+
+### TransformControls Dragging (Section 4)
+
+| File | Change |
+|------|--------|
+| `CameraManager.ts` | OrbitControls disabled during drag; `onDragChanged` callback; `updateMatrixWorld()` each frame |
+| `ObjectManager.ts` | Skips `syncVisuals()` for object being dragged (prevents physics overwriting gizmo movement) |
+| `WorldEngine.ts` | Selection prefers objects with `userData.objectId` |
+| `useWorld.ts` | Walks parent chain to find objectId; syncs Rapier body on drag end |
+
+### Model Input PiP Rebuild (Section 5)
+
+| File | Change |
+|------|--------|
+| `worldStore.ts` | `lastAIFrameForDisplay` + `setLastAIFrameForDisplay()` |
+| `WorldEngine.ts` | Throttled store update (~200ms) after `captureAIFrame()`; removed DOM polling / `_synthia_has_frame` hack |
+| `ModelInputPiP.tsx` | React `<img>` bound to store — proper reactive data flow |
+| `StatusBar.tsx` | Guards on `inferenceTime`, `rtt`, `frameSize`, `fps`, `cycleMs` — fixes "undefineds" bug |
+
+### 3D Model Upload (Section 7)
+
+| File | Change |
+|------|--------|
+| `src/utils/uploadedModelsStore.ts` | **NEW** — IndexedDB persistence via `idb-keyval` |
+| `ModelPreview.tsx` | **NEW** — Mini Three.js preview pane with bounding box dimensions |
+| `ObjectSpawner.tsx` | **Custom** tab: upload .glb/.gltf, preview, terrain toggle, save & spawn, My Uploaded Models list |
+| `ObjectManager.spawnCustomModel()` | Trimesh collider for terrain, convex hull for dynamic objects |
+| `useWorld.ts` | Handles `synthia:spawnCustom` with placement logic (skips humanoid overlap check for terrain) |
+
+### Export Audit (Section 8)
+
+| File | Change |
+|------|--------|
+| `datasetExporter.ts` | LeRobot now writes `meta/stats.json` + `meta/tasks.jsonl`; **CSV export implemented** (`heartbeat,tier,thought,action_json,outcome,reward,session_id`); JSONL includes `session_id` |
+| `ExportModal.tsx` | Session picker queries Supabase REST API; disabled with tooltip when Supabase not configured |
+
+### WebSocket Additions
+
+| Type | Direction | Purpose |
+|------|-----------|---------|
+| `action_feedback` | Frontend → Coordinator | Reports rejected joint actions with anatomical limit details |

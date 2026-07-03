@@ -25,6 +25,7 @@ interface WorldState {
   showGrid: boolean;
   showAICameraHelper: boolean;
   movementSmoothing: number;
+  lastAIFrameForDisplay: string | null;
 
   // Actions
   setGravity: (gravity: number) => void;
@@ -42,6 +43,7 @@ interface WorldState {
   setShowGrid: (show: boolean) => void;
   setShowAICameraHelper: (show: boolean) => void;
   setMovementSmoothing: (speed: number) => void;
+  setLastAIFrameForDisplay: (frame: string | null) => void;
   addObject: (obj: WorldObject) => void;
   removeObject: (id: string) => void;
   saveSession: () => void;
@@ -69,6 +71,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   showGrid: true,
   showAICameraHelper: false,
   movementSmoothing: 0.12,
+  lastAIFrameForDisplay: null as string | null,
 
   setGravity: (gravity) => {
     set({ gravity });
@@ -122,6 +125,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     set({ movementSmoothing });
     get().saveSession();
   },
+  setLastAIFrameForDisplay: (lastAIFrameForDisplay) => set({ lastAIFrameForDisplay }),
   addObject: (obj) => {
     set((state) => ({ objects: [...state.objects, obj] }));
     get().saveSession();

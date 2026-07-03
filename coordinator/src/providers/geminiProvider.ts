@@ -75,6 +75,17 @@ OUTPUT: Stream thought, then ---ACTION--- then JSON with memory_write, actions, 
       parts.push({ text: `\nSPATIAL GROUNDING:\n${perception}` });
     }
 
+    const physicalFeedback = (payload as any).physical_feedback;
+    if (physicalFeedback) {
+      parts.push({
+        text: `\nPHYSICAL FEEDBACK:\nIMPORTANT: ${physicalFeedback}\nLearn from this. Your body has real physical limits, just like a human's.`
+      });
+    }
+
+    parts.push({
+      text: `\nENVIRONMENTAL AWARENESS:\nSometimes your visual field may appear as pure darkness or an empty void. Use joint state data when the image is uninformative. Your starting T-pose is not natural standing — settle into upright_preset first.`
+    });
+
     return [{ role: 'user', parts }];
   }
 

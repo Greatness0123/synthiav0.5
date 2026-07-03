@@ -122,7 +122,7 @@ export class MemoryManager {
       // Frame is WebP format (captured as 448×448 WebP from dedicated AI render target)
       const path = `${agentId}/${sessionId}/hb_${heartbeat}.webp`;
       const { error: uploadError } = await this.supabase.storage
-        .from('synthia-frames')
+        .from('Synthia-frames')
         .upload(path, buffer, { contentType: 'image/webp', upsert: true });
 
       if (uploadError) {
@@ -131,7 +131,7 @@ export class MemoryManager {
       }
 
       const { data: { publicUrl } } = this.supabase.storage
-        .from('synthia-frames')
+        .from('Synthia-frames')
         .getPublicUrl(path);
 
       const { error: updateError } = await this.supabase

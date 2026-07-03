@@ -63,6 +63,19 @@ OUTPUT: Stream your thought, then write exactly ---ACTION--- followed by a JSON 
       userParts.push({ type: 'text', text: `\nSPATIAL GROUNDING:\n${perception}` });
     }
 
+    const physicalFeedback = (payload as any).physical_feedback;
+    if (physicalFeedback) {
+      userParts.push({
+        type: 'text',
+        text: `\nPHYSICAL FEEDBACK:\nIMPORTANT: ${physicalFeedback}\nLearn from this. Your body has real physical limits.`
+      });
+    }
+
+    userParts.push({
+      type: 'text',
+      text: `\nENVIRONMENTAL AWARENESS:\nSometimes your visual field may appear as pure darkness. Use joint data when the image is uninformative. Settle from T-pose into upright_preset.`
+    });
+
     return [
       { role: 'system', content: systemParts.join('\n') },
       { role: 'user', content: userParts }

@@ -17,6 +17,12 @@ import { PhysicsEngine, type ColliderContactState } from './PhysicsEngine';
 import { logger as Logger } from '../../utils/logger';
 import { synthiaToast } from '../../components/ui/Toast';
 import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
+import {
+  clampToAnatomicalLimit,
+  getAnatomicalLimitForBone,
+  WORLD_BOUNDARY_RADIUS,
+} from '../../constants/anatomicalLimits';
+import type { ActionApplyResult, RejectedAction } from '../../types/agent';
 
 interface BoneInfo {
   bone: THREE.Bone;
@@ -52,6 +58,7 @@ export class HumanoidPhysicsBinder {
 
   // Joint lerping system — smooth movement between AI inference cycles
   private currentTargets: Map<string, number> = new Map();
+  private jointLimits: Map<string, { min: number; max: number }> = new Map();
   private lerpSpeed: number = 0.12; // 12% of remaining distance per frame at 60fps
 
   // Cached model dimensions for capsule sizing
@@ -229,7 +236,17 @@ export class HumanoidPhysicsBinder {
       this.forwardVector.set(0, 0, 1);
     }
 
-    Logger.info(`HumanoidPhysicsBinder: Camera vectors — Up: [${this.upVector.x.toFixed(2)}, ${this.upVector.y.toFixed(2)}, ${this.upVector.z.toFixed(2)}], Forward: [${this.forwardVector.x.toFixed(2)}, ${this.forwardVector.y.toFixed(2)}, ${this.forwardVector.z.toFixed(2)}]`);
+    // Convert empirical world-space vectors into the head bone's local space
+    if (headBone) {
+      const headWorldQuat = new THREE.Quaternion();
+      headBone.getWorldQuaternion(headWorldQuat);
+      const headWorldQuatInv = headWorldQuat.clone().invert();
+      
+      this.upVector.applyQuaternion(headWorldQuatInv);
+      this.forwardVector.applyQuaternion(headWorldQuatInv);
+    }
+
+    Logger.info(`HumanoidPhysicsBinder: Camera vectors (local to head) — Up: [${this.upVector.x.toFixed(2)}, ${this.upVector.y.toFixed(2)}, ${this.upVector.z.toFixed(2)}], Forward: [${this.forwardVector.x.toFixed(2)}, ${this.forwardVector.y.toFixed(2)}, ${this.forwardVector.z.toFixed(2)}]`);
   }
 
   /**
@@ -261,6 +278,11 @@ export class HumanoidPhysicsBinder {
 
       // Store the original bind-pose quaternion so we can restore it exactly
       this.bindPoseQuaternions.set(canonicalName, bone.quaternion.clone());
+
+      const limits = getAnatomicalLimitForBone(canonicalName);
+      if (limits) {
+        this.jointLimits.set(canonicalName, limits);
+      }
     }
 
     // Calculate hip-to-foot distance for spawn height
@@ -505,8 +527,8 @@ export class HumanoidPhysicsBinder {
         .setLinearDamping(2.0)   // High damping to prevent sliding
         .setAngularDamping(10.0); // Very high angular damping
 
-      // Lock rotations so the capsule stays upright (standard character controller)
-      rbDesc.lockRotations();
+      // Allow tipping in rigid mode — angular damping resists spin; no hard rotation lock
+      // (lockRotations removed so the body can topple when balance is lost)
 
       const world = this.physicsEngine.getWorld();
       this.capsuleBody = world.createRigidBody(rbDesc);
@@ -524,6 +546,8 @@ export class HumanoidPhysicsBinder {
       colDesc.setCollisionGroups(collisionMask);
 
       this.capsuleCollider = world.createCollider(colDesc, this.capsuleBody);
+
+      this.physicsEngine.registerVelocityClampBody(this.capsuleBody);
 
       this.buildStep = 'B';
       this.physicsEngine.setReady(true);
@@ -786,14 +810,11 @@ export class HumanoidPhysicsBinder {
     if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
 
     if (mode === 'rigid') {
-      // Restore rigid character controller behavior
       this.capsuleBody.setLinearDamping(2.0);
-      this.capsuleBody.setAngularDamping(10.0);
-      // Reset capsule rotation to upright before locking
-      this.capsuleBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-      this.capsuleBody.lockRotations(true);
+      this.capsuleBody.setAngularDamping(8.0);
+      this.capsuleBody.lockRotations(false);
       this.resetToBindPose();
-      Logger.info('HumanoidPhysicsBinder: Switched to RIGID mode — capsule locked upright');
+      Logger.info('HumanoidPhysicsBinder: Switched to RIGID mode — motors active, can topple under imbalance');
     } else {
       // Ragdoll: unlock rotations, reduce damping so capsule falls limp
       this.capsuleBody.lockRotations(false);
@@ -866,41 +887,73 @@ export class HumanoidPhysicsBinder {
   }
 
   /**
-   * Set motor targets for joint lerping.
-   * This updates the target map but does NOT directly apply to bones.
-   * The per-frame updateMotorTargets() handles smooth interpolation.
+   * Set motor targets for joint lerping with anatomical validation.
    */
-  public setMotorTargets(targets: Record<string, number>): void {
-    if (this.buildStep !== 'D') return;
-    for (const [boneName, angle] of Object.entries(targets)) {
+  public setMotorTargets(
+    targets: Record<string, number | number[]>
+  ): ActionApplyResult {
+    const applied: string[] = [];
+    const rejected: RejectedAction[] = [];
+
+    if (this.buildStep !== 'D') {
+      return { applied, rejected };
+    }
+
+    for (const [boneName, target] of Object.entries(targets)) {
       const canonical = boneName.toLowerCase().replace(/:/g, '');
+
       if (!this.boneInfoMap.has(canonical)) {
-        Logger.warn(
-          `setMotorTargets: unknown joint "${boneName}" — ` +
-          `available joints: ${Array.from(this.boneInfoMap.keys()).slice(0, 5).join(', ')}...`
-        );
+        rejected.push({
+          joint: boneName,
+          reason: 'unknown_joint',
+          requested: target,
+        });
         continue;
       }
-      this.currentTargets.set(canonical, angle);
+
+      const targetValue = Array.isArray(target) ? target[0] : target;
+      const limits = this.jointLimits.get(canonical) ?? getAnatomicalLimitForBone(canonical);
+
+      let finalValue = targetValue;
+      if (limits && (targetValue < limits.min || targetValue > limits.max)) {
+        // CLAMP to anatomical limit instead of rejecting — rejection silently drops
+        // the action which is worse than letting the model move to the nearest safe angle.
+        finalValue = Math.max(limits.min, Math.min(limits.max, targetValue));
+        rejected.push({
+          joint: boneName,
+          reason: 'exceeds_anatomical_limit',
+          requested: targetValue,
+          limit_min: limits.min,
+          limit_max: limits.max,
+        });
+      }
+
+      this.currentTargets.set(canonical, finalValue);
+      applied.push(boneName);
     }
+
+    if (rejected.length > 0) {
+      Logger.warn(
+        `setMotorTargets: rejected ${rejected.length} joint(s): ` +
+        rejected.map(r => `${r.joint}(${r.reason})`).join(', ')
+      );
+    }
+
+    return { applied, rejected };
   }
 
   /**
-   * Per-frame motor update — lerps bones toward their targets.
-   * Called from WorldEngine's animation loop. Produces smooth continuous movement.
+   * Per-frame motor update — lerps bones toward clamped targets.
    */
   public updateMotorTargets(): void {
     if (this.buildStep !== 'D') return;
-
-    let velocityX = 0;
-    let velocityZ = 0;
-    let velocityY = 0;
 
     this.currentTargets.forEach((targetAngle, canonical) => {
       const boneInfo = this.boneInfoMap.get(canonical);
       if (!boneInfo) return;
 
-      // Determine rotation axis (same logic as before)
+      const clampedTarget = clampToAnatomicalLimit(canonical, targetAngle);
+
       let axis: THREE.Vector3;
       if (canonical.includes('spine') || canonical.includes('neck') || canonical.includes('head')) {
         axis = new THREE.Vector3(0, 0, 1);
@@ -914,39 +967,13 @@ export class HumanoidPhysicsBinder {
         axis = new THREE.Vector3(0, 1, 0);
       }
 
-      // Extract current angle from quaternion around this axis
-      const currentQuat = boneInfo.bone.quaternion.clone();
-      const currentAngle = this.extractAngleFromQuat(currentQuat, axis);
+      const currentAngle = this.extractAngleFromQuat(boneInfo.bone.quaternion.clone(), axis);
+      let newAngle = currentAngle + (clampedTarget - currentAngle) * this.lerpSpeed;
+      newAngle = clampToAnatomicalLimit(canonical, newAngle);
 
-      // Lerp toward target
-      const newAngle = currentAngle + (targetAngle - currentAngle) * this.lerpSpeed;
-
-      // Apply lerped rotation
       const lerpedQuat = new THREE.Quaternion().setFromAxisAngle(axis, newAngle);
       boneInfo.bone.quaternion.copy(lerpedQuat);
-
-      // Derive capsule velocity from locomotion joints
-      if (canonical.includes('hips') || canonical === 'pelvis') {
-        velocityZ = -Math.sin(newAngle) * 2.0;
-        velocityX = Math.sin(newAngle) * 0.5;
-      }
-      if (canonical.includes('upleg') || canonical.includes('leftleg')) {
-        velocityZ += -Math.sin(newAngle) * 1.5;
-      }
-      if (canonical.includes('rightleg')) {
-        velocityZ += -Math.sin(newAngle) * 1.5;
-      }
     });
-
-    // Apply derived velocity to capsule
-    if (this.capsuleBody && this.capsuleBody.isValid()) {
-      const currentVel = this.capsuleBody.linvel();
-      this.capsuleBody.setLinvel({
-        x: currentVel.x + velocityX,
-        y: currentVel.y + velocityY,
-        z: currentVel.z + velocityZ,
-      }, true);
-    }
   }
 
   /**
@@ -977,10 +1004,16 @@ export class HumanoidPhysicsBinder {
     for (const program of programs) {
       const name = program.toLowerCase().replace(/[_\s]/g, '');
 
-      if (name.includes('standupright') || name.includes('stand')) {
-        // Reset to upright — zero out velocity
+      if (name.includes('stand') || name.includes('upright') || name.includes('recover') || name.includes('reorient')) {
+        // 1. Kill BOTH linear and angular velocity to completely freeze chaotic physics compounding
         this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-        // Reset bone rotations to bind pose
+        this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        
+        // 2. Prevent ground-clipping: Fetch current position and tele-transport slightly upward
+        const currentPos = this.capsuleBody.translation();
+        this.capsuleBody.setTranslation({ x: currentPos.x, y: currentPos.y + this.capsuleCenterY, z: currentPos.z }, true);
+        
+        // 3. Reset visual skeleton and underlying joint states to default T/Bind Pose
         this.resetToBindPose();
       } else if (name.includes('stepforward') || name.includes('walkforward') || name.includes('forward')) {
         this.capsuleBody.applyImpulse({ x: 0, y: 0, z: -3.0 }, true);
@@ -988,7 +1021,7 @@ export class HumanoidPhysicsBinder {
         this.capsuleBody.applyImpulse({ x: 0, y: 0, z: 3.0 }, true);
       } else if (name.includes('stepleft') || name.includes('strafeleft') || name.includes('left')) {
         this.capsuleBody.applyImpulse({ x: -2.5, y: 0, z: 0 }, true);
-      } else if (name.includes('stepright') || name.includes('striferight') || name.includes('right')) {
+      } else if (name.includes('stepright') || name.includes('straferight') || (name.includes('right') && !name.includes('upright'))) {
         this.capsuleBody.applyImpulse({ x: 2.5, y: 0, z: 0 }, true);
       } else if (name.includes('jump')) {
         this.capsuleBody.applyImpulse({ x: 0, y: 5.0, z: 0 }, true);
@@ -1005,6 +1038,35 @@ export class HumanoidPhysicsBinder {
         this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
       }
     }
+  }
+
+  /**
+   * Reset humanoid to spawn point in upright bind pose.
+   */
+  public resetPose(spawnPoint: { x: number; y: number; z: number }): void {
+    Logger.info(`HumanoidPhysicsBinder.resetPose: resetting to (${spawnPoint.x}, ${spawnPoint.y}, ${spawnPoint.z})`);
+
+    if (this.capsuleBody && this.capsuleBody.isValid()) {
+      this.capsuleBody.setTranslation(
+        { x: spawnPoint.x, y: spawnPoint.y + this.capsuleCenterY, z: spawnPoint.z },
+        true
+      );
+      this.capsuleBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+      this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      this.capsuleBody.lockRotations(false);
+    }
+
+    this.resetToBindPose();
+    this.syncVisuals();
+  }
+
+  /** True if capsule root is beyond the world safety radius. */
+  public isOutOfWorldBounds(): boolean {
+    if (!this.capsuleBody || !this.capsuleBody.isValid()) return false;
+    const t = this.capsuleBody.translation();
+    const dist = Math.sqrt(t.x * t.x + t.z * t.z);
+    return dist > WORLD_BOUNDARY_RADIUS || Math.abs(t.y) > WORLD_BOUNDARY_RADIUS;
   }
 
   /**
@@ -1118,6 +1180,7 @@ export class HumanoidPhysicsBinder {
     if (this.capsuleBody) {
       try {
         if (this.capsuleBody.isValid()) {
+          this.physicsEngine.unregisterVelocityClampBody(this.capsuleBody);
           const world = this.physicsEngine.getWorld();
           world.removeRigidBody(this.capsuleBody);
         }

@@ -68,7 +68,8 @@ fastify.register(async (fastify) => {
             type !== 'set_directive' &&
             type !== 'inject_thought' &&
             type !== 'set_cycle_ms' &&
-            type !== 'export_request') return;
+            type !== 'export_request' &&
+            type !== 'action_feedback') return;
 
         let agent = agents.get(agentId);
         if (agent) {
@@ -119,6 +120,12 @@ fastify.register(async (fastify) => {
 
           case 'outcome':
             if (agent) agent.handleOutcome(data);
+            break;
+
+          case 'action_feedback':
+            if (agent && data.rejected?.length) {
+              agent.recordActionFeedback(data.rejected);
+            }
             break;
 
           case 'set_endpoint':

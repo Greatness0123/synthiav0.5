@@ -43,3 +43,16 @@ export interface Skill {
 
 export type AgentStatus = 'idle' | 'thinking' | 'acting' | 'falling' | 'offline';
 export type DirectiveMode = 'free_will' | 'training';
+
+export interface RejectedAction {
+  joint: string;
+  reason: 'unknown_joint' | 'exceeds_anatomical_limit';
+  requested: number | number[];
+  limit_min?: number;
+  limit_max?: number;
+}
+
+export interface ActionApplyResult {
+  applied: string[];
+  rejected: RejectedAction[];
+}

@@ -13,6 +13,7 @@ import { BODY_TYPE_CONFIGS } from "../../constants/bodyTypes";
 import { useWorldStore } from "../../store/worldStore";
 import { useAgentStore } from "../../store/agentStore";
 import { useConnectionStore } from "../../store/connectionStore";
+import { useCoordinator } from "./useCoordinator";
 import { useUIStore } from "../../store/uiStore";
 import { synthiaToast } from "../../components/ui/Toast";
 import { debouncedToast } from "../../utils/toastUtils";
@@ -22,6 +23,7 @@ import * as THREE from "three";
 
 export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   const [isReady, setIsReady] = useState(false);
+  const { sendMessage } = useCoordinator();
   const worldEngineRef = useRef<WorldEngine | null>(null);
   const physicsEngineRef = useRef<PhysicsEngine | null>(null);
   const audioEngineRef = useRef<AudioEngine | null>(null);
@@ -187,8 +189,12 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
                   headTransform.quaternion,
                   new THREE.Vector3(1, 1, 1)
                 );
-                // Forward is +Z in Mixamo head convention
                 worldEngineRef.current?.getCameraManager().update(headMatrix, headTransform.position);
+              }
+
+              if (humanoidBinder.isOutOfWorldBounds()) {
+                Logger.warn('useWorld: humanoid exceeded world boundary — auto reset');
+                humanoidBinder.resetPose(useWorldStore.getState().spawnPoint);
               }
             } catch (error) {
               Logger.warn('HumanoidPhysicsBinder sync failed:', error);
@@ -311,17 +317,32 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   // Hook into TransformControls for physics sync
   useEffect(() => {
     if (worldEngineRef.current) {
-      worldEngineRef.current.getCameraManager().onDragEnd = (object) => {
-        // If it's a spawned object
-        if (object.userData.objectId) {
+      const cam = worldEngineRef.current.getCameraManager();
+      cam.onDragChanged = (dragging, object) => {
+        if (!object) {
+          objectManagerRef.current?.setDraggingObject(null);
+          return;
+        }
+        let target: THREE.Object3D | null = object;
+        while (target && !target.userData.objectId && target.parent) {
+          target = target.parent;
+        }
+        objectManagerRef.current?.setDraggingObject(
+          dragging && target?.userData.objectId ? target.userData.objectId : null
+        );
+      };
+      cam.onDragEnd = (object) => {
+        let target: THREE.Object3D | null = object;
+        while (target && !target.userData.objectId && target.parent) {
+          target = target.parent;
+        }
+        if (target?.userData.objectId) {
           objectManagerRef.current?.setObjectPosition(
-            object.userData.objectId, 
-            object.position, 
-            object.quaternion
+            target.userData.objectId,
+            target.position,
+            target.quaternion
           );
-        } 
-        // If it's the humanoid
-        else if (object === humanoidPhysicsBinderRef.current?.getModelRoot()) {
+        } else if (object === humanoidPhysicsBinderRef.current?.getModelRoot()) {
           humanoidPhysicsBinderRef.current?.setCapsulePosition(
             object.position.x,
             object.position.y,
@@ -357,6 +378,53 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     return () => window.removeEventListener('synthia:gaze', handleGaze);
   }, []);
 
+  const findSpawnPosition = useCallback((skipHumanoidCheck = false): THREE.Vector3 => {
+    let humanoidPos = new THREE.Vector3(0, 0, 5);
+    const binder = humanoidPhysicsBinderRef.current;
+    if (binder) {
+      const headTransform = binder.getHeadTransform();
+      if (headTransform) {
+        humanoidPos.set(headTransform.position.x, 0, headTransform.position.z);
+      }
+    }
+
+    const objectManager = objectManagerRef.current;
+    const spawnRadius = 2.2;
+    let spawnPos = new THREE.Vector3();
+    let placed = false;
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const angle = (attempt / 8) * Math.PI * 2;
+      const candidateX = humanoidPos.x + Math.sin(angle) * spawnRadius;
+      const candidateZ = humanoidPos.z + Math.cos(angle) * spawnRadius;
+      const candidateY = 0.6;
+
+      let overlaps = false;
+      objectManager?.getObjects().forEach((obj) => {
+        if (overlaps) return;
+        const dx = Math.abs(obj.mesh.position.x - candidateX);
+        const dz = Math.abs(obj.mesh.position.z - candidateZ);
+        if (dx < 1.2 && dz < 1.2) overlaps = true;
+      });
+      if (!skipHumanoidCheck) {
+        const dhx = Math.abs(humanoidPos.x - candidateX);
+        const dhz = Math.abs(humanoidPos.z - candidateZ);
+        if (dhx < 0.8 && dhz < 0.8) overlaps = true;
+      }
+
+      if (!overlaps) {
+        spawnPos.set(candidateX, candidateY, candidateZ);
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      spawnPos.set(humanoidPos.x + 4, 0.6, humanoidPos.z);
+    }
+    return spawnPos;
+  }, []);
+
   // Bug 3 Fix: Listen for object spawn events dispatched by ObjectSpawner UI
   useEffect(() => {
     const handleSpawnEvent = (e: Event) => {
@@ -367,53 +435,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         return;
       }
 
-      // Get humanoid current world position for offset calculation
-      let humanoidPos = new THREE.Vector3(0, 0, 5); // fallback if no humanoid
-      const binder = humanoidPhysicsBinderRef.current;
-      if (binder) {
-        const headTransform = binder.getHeadTransform();
-        if (headTransform) {
-          humanoidPos.set(headTransform.position.x, 0, headTransform.position.z);
-        }
-      }
-
-      // Try up to 8 angles around the humanoid to find a clear spot
-      const spawnRadius = 2.2;
-      let spawnPos = new THREE.Vector3();
-      let placed = false;
-
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const angle = (attempt / 8) * Math.PI * 2;
-        const candidateX = humanoidPos.x + Math.sin(angle) * spawnRadius;
-        const candidateZ = humanoidPos.z + Math.cos(angle) * spawnRadius;
-        const candidateY = 0.6; // slightly above floor
-
-        // Simple bounding-box overlap check against existing objects
-        let overlaps = false;
-        objectManager.getObjects().forEach((obj) => {
-          if (overlaps) return;
-          const dx = Math.abs(obj.mesh.position.x - candidateX);
-          const dz = Math.abs(obj.mesh.position.z - candidateZ);
-          if (dx < 1.2 && dz < 1.2) overlaps = true;
-        });
-        // Also check against humanoid itself
-        const dhx = Math.abs(humanoidPos.x - candidateX);
-        const dhz = Math.abs(humanoidPos.z - candidateZ);
-        if (dhx < 0.8 && dhz < 0.8) overlaps = true;
-
-        if (!overlaps) {
-          spawnPos.set(candidateX, candidateY, candidateZ);
-          placed = true;
-          break;
-        }
-      }
-
-      // Fallback: further away
-      if (!placed) {
-        spawnPos.set(humanoidPos.x + 4, 0.6, humanoidPos.z);
-      }
-
-      Logger.info(`useWorld: Spawning '${presetId}' at (${spawnPos.x.toFixed(2)}, ${spawnPos.y.toFixed(2)}, ${spawnPos.z.toFixed(2)})`);
+      const spawnPos = findSpawnPosition();
       const obj = objectManager.spawnObject(presetId, spawnPos);
       if (obj) {
         Logger.info(`useWorld: Object '${presetId}' spawned successfully (id=${obj.id}). Total objects: ${objectManager.getObjects().size}`);
@@ -424,7 +446,36 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
     window.addEventListener('synthia:spawn', handleSpawnEvent);
     return () => window.removeEventListener('synthia:spawn', handleSpawnEvent);
-  }, []);
+  }, [findSpawnPosition]);
+
+  useEffect(() => {
+    const handleSpawnCustom = (e: Event) => {
+      const { name, scene, isTerrain } = (e as CustomEvent).detail as {
+        name: string;
+        scene: THREE.Group;
+        isTerrain: boolean;
+      };
+      const objectManager = objectManagerRef.current;
+      if (!objectManager) return;
+
+      const box = new THREE.Box3().setFromObject(scene);
+      const size = box.getSize(new THREE.Vector3());
+      const spawnPos = findSpawnPosition(isTerrain);
+      if (isTerrain) {
+        spawnPos.y = -box.min.y;
+      } else {
+        spawnPos.y = Math.max(0.1, size.y / 2 + 0.01);
+      }
+
+      const obj = objectManager.spawnCustomModel(scene, name, spawnPos, { isTerrain });
+      if (obj) {
+        Logger.info(`useWorld: Custom model '${name}' spawned (id=${obj.id})`);
+      }
+    };
+
+    window.addEventListener('synthia:spawnCustom', handleSpawnCustom);
+    return () => window.removeEventListener('synthia:spawnCustom', handleSpawnCustom);
+  }, [findSpawnPosition]);
 
   useEffect(() => {
     const handlePush = (e: any) => {
@@ -445,9 +496,14 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       const { jointOverrides, programSequence } = e.detail;
       Logger.info(`[ACTION_PIPELINE] useWorld handling action: jointOverrides=${Object.keys(jointOverrides || {}).length} keys, programSequence=${JSON.stringify(programSequence || [])}`);
       if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
-        // Update motor targets for smooth lerping (not instant apply)
-        humanoidPhysicsBinderRef.current.setMotorTargets(jointOverrides);
-        // Execute named motor programs (stand_upright, step_forward, etc.) — instant impulses
+        const result = humanoidPhysicsBinderRef.current.setMotorTargets(jointOverrides || {});
+        if (result.rejected.length > 0) {
+          sendMessage('action_feedback', {
+            agentId: 'agent_a',
+            rejected: result.rejected,
+            applied: result.applied,
+          });
+        }
         if (programSequence && Array.isArray(programSequence) && programSequence.length > 0) {
           humanoidPhysicsBinderRef.current.executeProgramSequence(programSequence);
         }
@@ -456,6 +512,47 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
     window.addEventListener('synthia:action', handleAction);
     return () => window.removeEventListener('synthia:action', handleAction);
+  }, [worldStore.bodyType, sendMessage]);
+
+  useEffect(() => {
+    const handleResetPose = () => {
+      const spawn = useWorldStore.getState().spawnPoint;
+      Logger.info('useWorld: synthia:resetPose received');
+      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+        const wasRagdoll = useWorldStore.getState().bodyMode === 'ragdoll';
+        if (wasRagdoll) {
+          humanoidPhysicsBinderRef.current.setMode('rigid');
+        }
+        humanoidPhysicsBinderRef.current.resetPose(spawn);
+        if (wasRagdoll) {
+          humanoidPhysicsBinderRef.current.setMode('ragdoll');
+        }
+      } else if (ragdollBuilderRef.current) {
+        ragdollBuilderRef.current.resetToSpawn(spawn);
+      }
+    };
+
+    const handleFullReset = () => {
+      window.dispatchEvent(new CustomEvent('synthia:resetPose'));
+      objectManagerRef.current?.getObjects().forEach((obj) => {
+        objectManagerRef.current?.deleteObject(obj.id);
+      });
+      synthiaToast.info('Full reset: pose restored and objects cleared');
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        handleFullReset();
+      }
+    };
+
+    window.addEventListener('synthia:resetPose', handleResetPose);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('synthia:resetPose', handleResetPose);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [worldStore.bodyType]);
 
   useEffect(() => {

@@ -6,7 +6,7 @@
 Create a new project at [supabase.com](https://supabase.com).
 
 ### Step 2: Storage
-Create a public bucket named `synthia-frames`.
+Create a public bucket named `Synthia-frames`.
 
 ### Step 3: Database Schema
 Copy the contents of `supabase_schema.sql` from the project root and run it in the Supabase SQL Editor.
@@ -41,7 +41,7 @@ This guide will walk you through setting up SYNTHIA from scratch across two mach
 3.  **Run Schema**: Go to the **SQL Editor** and run the schema found in `coordinator/PHASE3_DOCS.md`.
 4.  **Enable Vector**: Go to **Extensions**, search for "vector", and enable it.
 5.  **Get API Keys**: Go to **Settings -> API**. Copy your **Project URL** and **anon public key**.
-6.  **Setup Storage**: Go to **Storage**, create a public bucket named `synthia-frames`.
+6.  **Setup Storage**: Go to **Storage**, create a public bucket named `Synthia-frames`.
 
 ## PART 2 — KAGGLE SETUP
 

@@ -54,6 +54,8 @@ export class DatasetExporter {
       await this.exportLeRobot(memories, exportDir, onProgress);
     } else if (config.format === 'jsonl') {
       await this.exportJSONL(memories, exportDir);
+    } else if (config.format === 'csv') {
+      await this.exportCSV(memories, exportDir);
     }
 
     // Zip
@@ -157,11 +159,35 @@ export class DatasetExporter {
       }
     };
     fs.writeFileSync(path.join(metaDir, 'info.json'), JSON.stringify(info, null, 2));
+
+    const stats = {
+      observation_joints: { mean: observationJoints[0]?.length ? 0 : 0, std: 0, count: memories.length },
+      action_joints: { mean: actionJoints[0]?.length ? 0 : 0, std: 0, count: memories.length },
+      reward: { mean: rewards.reduce((a, b) => a + b, 0) / Math.max(rewards.length, 1), std: 0, count: rewards.length },
+    };
+    fs.writeFileSync(path.join(metaDir, 'stats.json'), JSON.stringify(stats, null, 2));
+
+    const tasks = memories.map((m, i) =>
+      JSON.stringify({ task_index: i, task: m.visual_description || 'embodiment_step' })
+    );
+    fs.writeFileSync(path.join(metaDir, 'tasks.jsonl'), tasks.join('\n'));
+  }
+
+  private async exportCSV(memories: any[], exportDir: string) {
+    const header = 'heartbeat,tier,thought,action_json,outcome,reward,session_id\n';
+    const rows = memories.map((m) => {
+      const actionJson = JSON.stringify(m.action_taken || {}).replace(/"/g, '""');
+      const thought = (m.thought || '').replace(/"/g, '""');
+      const outcome = m.outcome || '';
+      return `${m.heartbeat},${m.tier},"${thought}","${actionJson}",${outcome},${m.reward_signal ?? 0},${m.session_id ?? ''}`;
+    });
+    fs.writeFileSync(path.join(exportDir, 'export.csv'), header + rows.join('\n'));
   }
 
   private async exportJSONL(memories: any[], exportDir: string) {
     const lines = memories.map(m => {
       return JSON.stringify({
+        session_id: m.session_id ?? null,
         messages: [
           { role: 'system', content: 'You are SYNTHIA, an AI embodiment.' },
           { role: 'user', content: `${m.visual_description} Audio: ${m.audio_state}` },

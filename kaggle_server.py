@@ -272,10 +272,30 @@ Valid joints for overrides: [{joint_list_str}]
 }}
 """
 
+    # BLOCK — ENVIRONMENTAL AWARENESS
+    environmental_block = (
+        "Sometimes your visual field may appear as pure darkness or an empty void. "
+        "This can happen if you are looking away from any lit surface, if your body has become disoriented, or during initial setup. "
+        "This is not cause for alarm — use your joint state data (provided in text alongside the image) to understand your body's actual position and orientation even when the image is uninformative. "
+        "If you sense you are disoriented, prioritize returning to your upright_preset joint values as your first action.\n\n"
+        "When you first begin a session, your starting pose is a T-pose (arms extended horizontally to your sides) — this is NOT your natural standing position, it is a default reference pose. "
+        "Your first priority in a new session should be to move your arms down to your sides and settle into your upright_preset stance."
+    )
+
+    physical_feedback = payload.get('physical_feedback')
+    feedback_block = ""
+    if physical_feedback:
+        feedback_block = (
+            f"IMPORTANT: {physical_feedback}\n"
+            "Learn from this. Your body has real physical limits, just like a human's. "
+            "Adjust your understanding of what movements are possible and try a different approach."
+        )
+
     system_prompt = "\n\n".join(filter(None, [
         identity_block, body_block, upright_block, time_block, world_block,
         skills_block, directive_block, memory_block, injection_block,
-        questioning_block, simultaneous_block, contract_block
+        questioning_block, simultaneous_block, environmental_block,
+        feedback_block, contract_block
     ]))
 
     return [

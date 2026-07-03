@@ -29,6 +29,7 @@ export class CameraManager {
   private static readonly AI_VIEW_SIZE = 448;
 
   public onDragEnd?: (object: THREE.Object3D) => void;
+  public onDragChanged?: (dragging: boolean, object: THREE.Object3D | null) => void;
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, canvas: HTMLCanvasElement) {
     this.renderer = renderer;
@@ -68,8 +69,12 @@ export class CameraManager {
 
     this.transformControls.addEventListener('dragging-changed', (event) => {
       this.controls.enabled = !event.value;
-      if (!event.value && this.transformControls.object && this.onDragEnd) {
-        this.onDragEnd(this.transformControls.object);
+      const obj = this.transformControls.object;
+      if (this.onDragChanged) {
+        this.onDragChanged(!!event.value, obj ?? null);
+      }
+      if (!event.value && obj && this.onDragEnd) {
+        this.onDragEnd(obj);
       }
     });
   }
@@ -280,6 +285,11 @@ export class CameraManager {
 
   public getRenderTarget(): THREE.WebGLRenderTarget {
     return this.renderTarget;
+  }
+
+  public updateTransformControls(): void {
+    // three.js r168+ handles TransformControls matrix updates automatically
+    // during scene.updateMatrixWorld() — no manual call needed.
   }
 
   public getTransformControls(): TransformControls {

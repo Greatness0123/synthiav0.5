@@ -8,6 +8,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { BodyTypeConfig, JointConfig } from '../../constants/bodyTypes';
 import { PhysicsEngine } from './PhysicsEngine';
 import { logger as Logger } from '../../utils/logger';
+import { getRagdollJointLimits } from '../../constants/anatomicalLimits';
 import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
 
 export interface RagdollJoint {
@@ -184,17 +185,42 @@ export class RagdollBuilder {
     if (config.parent) {
       const parentJoint = existingJoints.get(config.parent);
       if (parentJoint) {
-        const jointData = RAPIER.JointData.spherical(
-          { x: 0, y: 0, z: 0 },
-          { x: 0, y: 0, z: 0 }
-        );
+        let jointData: RAPIER.JointData;
+        if (config.dof === 1) {
+          jointData = RAPIER.JointData.revolute(
+            { x: 0, y: 0, z: 0 },
+            { x: 0, y: 0, z: 0 },
+            { x: 1, y: 0, z: 0 }
+          );
+          const limits = getRagdollJointLimits(config.name, 1) ?? {
+            min: config.limits[0]?.[0] ?? -Math.PI,
+            max: config.limits[0]?.[1] ?? Math.PI,
+          };
+          jointData.limitsEnabled = true;
+          jointData.limits = [limits.min, limits.max];
+        } else {
+          jointData = RAPIER.JointData.spherical(
+            { x: 0, y: 0, z: 0 },
+            { x: 0, y: 0, z: 0 }
+          );
+          const limits = getRagdollJointLimits(config.name, config.dof);
+          if (limits) {
+            jointData.limitsEnabled = true;
+            jointData.limits = [limits.min, limits.max];
+          }
+        }
+
         joint.impulseJoint = this.world.createImpulseJoint(
           jointData,
           parentJoint.rigidBody,
           rigidBody,
           true
         );
+
+        this.physicsEngine.registerVelocityClampBody(rigidBody);
       }
+    } else {
+      this.physicsEngine.registerVelocityClampBody(rigidBody);
     }
 
     mesh.position.copy(position);
@@ -237,6 +263,21 @@ export class RagdollBuilder {
     if (joint && joint.rigidBody.isValid()) {
       joint.rigidBody.applyImpulse({ x: impulse.x, y: impulse.y, z: impulse.z }, true);
     }
+  }
+
+  public resetToSpawn(spawnPoint: { x: number; y: number; z: number }): void {
+    Logger.info(`RagdollBuilder.resetToSpawn: (${spawnPoint.x}, ${spawnPoint.y}, ${spawnPoint.z})`);
+    this.joints.forEach((joint) => {
+      if (!joint.rigidBody.isValid()) return;
+      joint.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      joint.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    });
+    const root = this.joints.get('root') || this.joints.get('pelvis');
+    if (root?.rigidBody.isValid()) {
+      root.rigidBody.setTranslation({ x: spawnPoint.x, y: spawnPoint.y, z: spawnPoint.z }, true);
+      root.rigidBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    }
+    this.syncVisuals();
   }
 
   public cleanup(): void {

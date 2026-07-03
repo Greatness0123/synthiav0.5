@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { PhysicsEngine } from './PhysicsEngine';
 import { CameraManager } from './CameraManager';
 import { useUIStore } from '../../store/uiStore';
+import { useWorldStore } from '../../store/worldStore';
 import { logger as Logger } from '../../utils/logger';
 
 export class WorldEngine {
@@ -28,7 +29,7 @@ export class WorldEngine {
 
   // Offscreen AI frame (448×448 WebP base64, captured each animation frame)
   private lastAIFrame: string = '';
-  private _lastPipErrorLog: number = 0;
+  private lastPipUpdateTime = 0;
 
   constructor(container: HTMLElement, physicsEngine: PhysicsEngine) {
     this.container = container;
@@ -150,10 +151,12 @@ export class WorldEngine {
     for (const intersect of intersects) {
       let current: THREE.Object3D | null = intersect.object;
 
-      // Special case: check if it's a bone or mesh of the humanoid
       while (current) {
+        if (current.userData.objectId) {
+          targetObject = current;
+          break;
+        }
         if (current.userData.isSynthiaPrimitive || current.name.toLowerCase().includes('mixamo') || current.userData.isBone) {
-          // If it's a bone/part of humanoid, select the whole humanoid root if possible
           let root: THREE.Object3D = current;
           while (root.parent && (root.parent.name.toLowerCase().includes('mixamo') || root.parent.userData.isSynthiaPrimitive)) {
             root = root.parent;
@@ -203,100 +206,22 @@ export class WorldEngine {
       // Do NOT call cameraManager.update() here — it would overwrite the head-locked camera
       // with no-args (falling into the else branch), causing a one-frame flicker.
 
-      // Render AI perception camera into the PiP render target (480×270)
-      this.cameraManager.renderHeadCamera(this.scene);
-
-      // Read PiP pixels IMMEDIATELY after rendering to the render target,
-      // before any other render calls that could invalidate the GPU buffer.
-      let pipFrameRead = false;
-      let pipError: string | null = null;
+      // Capture AI frame (448×448 WebP) from the dedicated render target
       try {
-        const pipCanvas = document.getElementById('model-input-pip-canvas') as HTMLCanvasElement;
-        if (!pipCanvas) {
-          // PiP canvas may not be mounted yet or is hidden. This is non-critical.
-        } else {
-          const ctx = pipCanvas.getContext('2d');
-          if (!ctx) {
-            pipError = 'Could not get 2D context from PiP canvas';
-          } else {
-            const rt = this.cameraManager.getRenderTarget();
-            const width = rt.width;
-            const height = rt.height;
-
-            if (width <= 0 || height <= 0) {
-              pipError = `Invalid render target dimensions: ${width}x${height}`;
-            } else {
-              const buffer = new Uint8Array(width * height * 4);
-              this.renderer.readRenderTargetPixels(rt, 0, 0, width, height, buffer);
-
-              // Check if the read actually returned data (non-zero pixels)
-              let hasNonZero = false;
-              for (let i = 0; i < buffer.length; i += 4) {
-                if (buffer[i] > 0 || buffer[i + 1] > 0 || buffer[i + 2] > 0) {
-                  hasNonZero = true;
-                  break;
-                }
-              }
-
-              const imageData = ctx.createImageData(width, height);
-              // Flip vertically since WebGL reads bottom-up but ImageData is top-down
-              for (let y = 0; y < height; y++) {
-                for (let x = 0; x < width; x++) {
-                  const srcIdx = (y * width + x) * 4;
-                  const destIdx = ((height - 1 - y) * width + x) * 4;
-                  imageData.data[destIdx] = buffer[srcIdx];
-                  imageData.data[destIdx + 1] = buffer[srcIdx + 1];
-                  imageData.data[destIdx + 2] = buffer[srcIdx + 2];
-                  imageData.data[destIdx + 3] = 255;
-                }
-              }
-              ctx.putImageData(imageData, 0, 0);
-              pipFrameRead = true;
-
-              if (!hasNonZero) {
-                Logger.warn('WorldEngine: PiP read succeeded but all pixels are black — camera may not be positioned yet');
-              }
-
-              if ((window as any)._SYNTHIA_DEBUG_PIP) {
-                ctx.fillStyle = '#fff';
-                ctx.font = '10px monospace';
-                ctx.fillText(`LIVE: ${new Date().toLocaleTimeString()}`, 10, 20);
-                const frameCount = (window as any)._synthia_frame_count || 0;
-                (window as any)._synthia_frame_count = frameCount + 1;
-                ctx.fillText(`FRAMES: ${frameCount}`, 10, 40);
-              }
-            }
+        const frameBase64 = this.cameraManager.captureAIFrame(this.scene);
+        if (frameBase64) {
+          this.lastAIFrame = frameBase64;
+          const now = performance.now();
+          if (now - this.lastPipUpdateTime > 200) {
+            useWorldStore.getState().setLastAIFrameForDisplay(frameBase64);
+            this.lastPipUpdateTime = now;
           }
         }
       } catch (err) {
-        pipError = err instanceof Error ? err.message : String(err);
-        Logger.warn('WorldEngine: PiP read failed', err);
-      }
-
-      // Always mark frame as available so PiP hides the eye icon,
-      // even if the pixel read failed (shows dark frame instead of placeholder).
-      // The eye SVG is confusing when the system is actually running.
-      {
-        const pipCanvas = document.getElementById('model-input-pip-canvas') as any;
-        if (pipCanvas) pipCanvas._synthia_has_frame = true;
-      }
-
-      // Log PiP errors periodically (not every frame) for debugging
-      if (pipError) {
-        const now = Date.now();
-        if (!this._lastPipErrorLog || now - this._lastPipErrorLog > 10000) {
-          this._lastPipErrorLog = now;
-          Logger.warn(`WorldEngine: PiP capture issue (will retry each frame): ${pipError}`);
-        }
-      }
-
-      // Capture AI frame (448×448 WebP) from the dedicated render target
-      try {
-        this.lastAIFrame = this.cameraManager.captureAIFrame(this.scene);
-      } catch (err) {
         Logger.warn('WorldEngine: AI frame capture failed', err);
-        // Keep the last successful frame rather than clearing it
       }
+
+      this.cameraManager.updateTransformControls();
 
       // Update particles
       if (this.particles && time > this.particleTargetTime) {

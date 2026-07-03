@@ -69,3 +69,45 @@
 
 ## Known Warnings — Non-Blocking
 - **`ts-jest` hybrid module warning** — Minor configuration warning in coordinator tests, does not affect test execution.
+
+## Physics Realism & Embodiment Session (Jul 2026)
+
+### Section 1 — Anatomical Limits & Physics Safety
+- **`src/constants/anatomicalLimits.ts`** — Created human range-of-motion limits in radians; velocity/boundary constants.
+- **`HumanoidPhysicsBinder.ts`** — `setMotorTargets()` validates and rejects out-of-limit angles; fixed fly-away bug from per-frame velocity accumulation; `resetPose()` and boundary check; rigid mode allows toppling.
+- **`RagdollBuilder.ts`** — Rapier revolute/spherical joint limits enforced at creation time.
+- **`PhysicsEngine.ts`** — Post-step linear/angular velocity clamp (8 m/s, 12 rad/s) on registered bodies.
+- **`useWorld.ts`** — Auto-triggers reset when humanoid exceeds 50-unit radius from origin.
+
+### Section 2 — Action Rejection Feedback
+- **`useWorld.ts`** — Sends `action_feedback` when joints rejected.
+- **`coordinator/agentLoop.ts`** + **`payloadBuilder.ts`** — Stores rejections, injects `physical_feedback` into next inference payload once.
+- **`kaggle_server.py`**, **`geminiProvider.ts`**, **`openaiCompatProvider.ts`** — Physical feedback and environmental awareness prompt blocks.
+
+### Section 3 — Reset Pose Button
+- **`BodyControls.tsx`** — Fixed to dispatch `synthia:resetPose` instead of a stand_upright action.
+- **`HumanoidPhysicsBinder.resetPose()`** — Resets capsule + joints to spawn/upright_preset.
+- **`RagdollBuilder.resetToSpawn()`** — Added for non-humanoid body types.
+- **`useWorld.ts`** — Shift+R full reset clears all spawned objects and resets pose.
+
+### Section 4 — TransformControls Dragging
+- **`CameraManager.ts`** — OrbitControls disabled during gizmo drag; per-frame `updateMatrixWorld()`.
+- **`ObjectManager.ts`** — Skips physics sync for actively dragged object (root cause of "gizmo visible but object doesn't move").
+- **`WorldEngine.ts`** — Selection attaches to object with `userData.objectId`.
+
+### Section 5 — Model Input PiP
+- **`worldStore.ts`** + **`WorldEngine.ts`** — Throttled reactive frame store replaces DOM polling.
+- **`ModelInputPiP.tsx`** — Rewritten with `<img src={data:image/webp;base64,...}>`.
+- **`StatusBar.tsx`** — Fixed "undefineds" display when metrics not yet received.
+
+### Section 6 — System Prompt
+- **`kaggle_server.py`** + API providers — Void-world awareness and T-pose warning blocks added.
+
+### Section 7 — 3D Model Upload
+- **`idb-keyval`** dependency added for IndexedDB storage.
+- **`uploadedModelsStore.ts`**, **`ModelPreview.tsx`**, **`ObjectSpawner.tsx`** — Custom tab with upload, preview, terrain flag, persistence, re-spawn.
+- **`ObjectManager.spawnCustomModel()`** — Trimesh (terrain) or convex hull (objects) colliders.
+
+### Section 8 — Export Audit
+- **`datasetExporter.ts`** — CSV format implemented; LeRobot `stats.json` + `tasks.jsonl`; JSONL includes `session_id`.
+- **`ExportModal.tsx`** — Real Supabase session picker (disabled when not connected).

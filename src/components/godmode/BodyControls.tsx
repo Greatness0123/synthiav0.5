@@ -26,14 +26,7 @@ export const BodyControls: React.FC = () => {
   } = useWorldStore();
 
   const handleResetPose = () => {
-    window.dispatchEvent(new CustomEvent('synthia:action', {
-      detail: {
-        jointOverrides: {},
-        programSequence: ['stand_upright'],
-        gazeTarget: null,
-        agentId: 'agent_a',
-      }
-    }));
+    window.dispatchEvent(new CustomEvent('synthia:resetPose'));
   };
 
   return (
