@@ -68,7 +68,6 @@ export const useConnectionStore = create<ConnectionState>()(
         inferenceEndpoint: state.inferenceEndpoint,
         provider: state.provider,
         providerModel: state.providerModel,
-        providerApiKey: state.providerApiKey,
         supabaseUrl: state.supabaseUrl,
         supabaseKey: state.supabaseKey,
         cycleMs: state.cycleMs,

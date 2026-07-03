@@ -221,6 +221,14 @@ def build_prompt(payload: dict) -> list[dict]:
     valid_joints = payload.get('valid_joints', list(upright_preset.keys()))
     joint_list_str = ', '.join(valid_joints)
 
+    motor_program_library = payload.get('motor_program_library')
+    if not motor_program_library:
+        motor_program_library = [
+            "stand_upright", "step_forward", "step_backward",
+            "step_left", "step_right", "turn_left", "turn_right",
+            "get_up_from_front", "get_up_from_back"
+        ]
+
     contract_block = f"""OUTPUT CONTRACT:
 Respond ONLY in the format below.
 Your thought stream comes FIRST.
@@ -229,7 +237,21 @@ Then the JSON block.
 No text after the JSON.
 Joint override values in radians, range -π to π.
 Only include joints you want to change in joint_overrides.
-program_sequence must only contain names from known skills: [{', '.join(skills)}].
+program_sequence must only contain names from this exact list: {motor_program_library}.
+IMPORTANT: gaze_target goes at the ROOT level of your response JSON, NOT inside the actions object. Example:
+{{
+  "memory_write": {{
+    "memory_id": "auto OR custom_name_string",
+    "tier": 1|2|3,
+    "summary": "one sentence",
+    "skill_mastered": null | "skill_name",
+    "name_this_memory": null | "custom_name"
+  }},
+  "actions": {{ "program_sequence": ["program_name"], "joint_overrides": {{}} }},
+  "gaze_target": {{ "mode": "relative_angle", "value": [10, 0] }},
+  "new_motor_program": null,
+  "flag": null
+}}
 
 Valid joints for overrides: [{joint_list_str}]
 
@@ -303,23 +325,26 @@ def generate_stream(payload: InferPayload):
         return
 
     # 2. CLAP audio encoding
-    try:
-        audio_bytes = base64.b64decode(payload.audio_pcm)
-        audio_array = np.frombuffer(audio_bytes, dtype=np.float32)
-        # Rescale if necessary (assuming 44100Hz or 48000Hz, CLAP handles various)
-        with torch.no_grad():
-            audio_embed = clap_model.get_audio_embedding_from_data(
-                [audio_array], use_tensor=False
-            )
-            text_embeds = clap_model.get_text_embedding(AUDIO_LABELS)
-            similarities = np.dot(audio_embed, text_embeds.T)[0]
-            top3 = np.argsort(similarities)[-3:][::-1]
-            clap_description = ", ".join([
-                f"{AUDIO_LABELS[i]}: {similarities[i]:.2f}" for i in top3
-            ])
-    except Exception as e:
-        print(f"Error processing audio: {e}")
-        clap_description = "audio processing failed"
+    if not payload.audio_pcm:
+        clap_description = "No audio detected this cycle"
+    else:
+        try:
+            audio_bytes = base64.b64decode(payload.audio_pcm)
+            audio_array = np.frombuffer(audio_bytes, dtype=np.float32)
+            # Rescale if necessary (assuming 44100Hz or 48000Hz, CLAP handles various)
+            with torch.no_grad():
+                audio_embed = clap_model.get_audio_embedding_from_data(
+                    [audio_array], use_tensor=False
+                )
+                text_embeds = clap_model.get_text_embedding(AUDIO_LABELS)
+                similarities = np.dot(audio_embed, text_embeds.T)[0]
+                top3 = np.argsort(similarities)[-3:][::-1]
+                clap_description = ", ".join([
+                    f"{AUDIO_LABELS[i]}: {similarities[i]:.2f}" for i in top3
+                ])
+        except Exception as e:
+            print(f"Error processing audio: {e}")
+            clap_description = "audio processing failed"
 
     # 3. Build messages
     payload_dict = payload.dict()

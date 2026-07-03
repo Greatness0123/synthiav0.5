@@ -854,6 +854,18 @@ export class HumanoidPhysicsBinder {
   }
 
   /**
+   * Returns the current motor targets which act as the upright preset 
+   * since we initialize the model in an upright pose.
+   */
+  public getUprightPreset(): Record<string, number> {
+    const preset: Record<string, number> = {};
+    this.currentTargets.forEach((val, key) => {
+      preset[key] = val;
+    });
+    return preset;
+  }
+
+  /**
    * Set motor targets for joint lerping.
    * This updates the target map but does NOT directly apply to bones.
    * The per-frame updateMotorTargets() handles smooth interpolation.
@@ -861,7 +873,15 @@ export class HumanoidPhysicsBinder {
   public setMotorTargets(targets: Record<string, number>): void {
     if (this.buildStep !== 'D') return;
     for (const [boneName, angle] of Object.entries(targets)) {
-      this.currentTargets.set(boneName.toLowerCase().replace(/:/g, ''), angle);
+      const canonical = boneName.toLowerCase().replace(/:/g, '');
+      if (!this.boneInfoMap.has(canonical)) {
+        Logger.warn(
+          `setMotorTargets: unknown joint "${boneName}" — ` +
+          `available joints: ${Array.from(this.boneInfoMap.keys()).slice(0, 5).join(', ')}...`
+        );
+        continue;
+      }
+      this.currentTargets.set(canonical, angle);
     }
   }
 

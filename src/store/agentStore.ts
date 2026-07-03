@@ -42,6 +42,7 @@ interface AgentState {
   decrementInjectionQueueCount: () => void;
   setRung: (rung: number) => void;
   incrementHeartbeat: () => void;
+  setHeartbeat: (hb: number) => void;
 }
 
 export const useAgentStore = create<AgentState>((set, get) => ({
@@ -80,4 +81,5 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   decrementInjectionQueueCount: () => set({ injectionQueueCount: Math.max(0, get().injectionQueueCount - 1) }),
   setRung: (currentRung) => set({ currentRung }),
   incrementHeartbeat: () => set((state) => ({ heartbeat: state.heartbeat + 1 })),
+  setHeartbeat: (heartbeat) => set({ heartbeat }),
 }));

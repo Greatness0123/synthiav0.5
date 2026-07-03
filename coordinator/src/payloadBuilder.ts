@@ -127,7 +127,11 @@ NOTE: The image above shows my current first-person view.
 If the view appears blank or shows only one surface, I am likely facing a wall or the floor. My joint rotation data above tells me where I am even when my visual field is empty.`;
   }
 
-  async build(worldState: any, agentId: string, directives: any): Promise<InferPayload> {
+  public getHeartbeat(): number {
+    return this.heartbeatCounter;
+  }
+
+  async build(worldState: any, agentId: string, options: any): Promise<InferPayload> {
     const contextString = `${worldState.goal || ''} ${(worldState.objects || []).map((o: any) => o.name).join(', ')}`;
     const embedding = await embeddingEngine.embed(contextString);
 
@@ -165,20 +169,20 @@ If the view appears blank or shows only one surface, I am likely facing a wall o
       audio_pcm: audioPcm,
       joints: worldState.joints || {},
       valid_joints: Object.keys(worldState.joints || {}),
-      upright_preset: {}, // TODO: fetch from bodyType config
+      upright_preset: worldState.uprightPreset || {},
       heartbeat,
       light_state: worldState.lightState || 'day',
       session_id: worldState.sessionId || `session_${agentId}`,
       body_type: worldState.bodyType || 'humanoid',
-      current_goal: worldState.goal || directives.goal || null,
-      current_rung: worldState.currentRung || 0,
+      current_goal: worldState.currentGoal ?? options.goal ?? null,
+      current_rung: worldState.currentRung ?? 0,
       objects_in_world: worldState.objects || [],
-      relevant_memories: relevantMemories,
-      recent_working_memories: recentWorkingMemories,
-      known_skills: [],
+      relevant_memories: relevantMemories.map(m => ({ ...m, summary: m.visual_description || 'No summary' })),
+      recent_working_memories: recentWorkingMemories.map(m => ({ ...m, summary: m.visual_description || 'No summary' })),
+      known_skills: options.masteredSkills || [],
       pending_injection: pendingInjection || worldState.injected_thought || null,
-      motor_program_library: [],
-      directive_mode: directives.mode || 'free_will',
+      motor_program_library: options.motorPrograms || [],
+      directive_mode: options.mode || 'free_will',
       agent_id: agentId,
       contact_forces: contactForces,
     };

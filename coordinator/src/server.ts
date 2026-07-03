@@ -9,8 +9,29 @@ import { injectionQueue } from './injectionQueue';
 import { setupSupabasePing } from './supabasePing';
 import { DatasetExporter } from './datasetExporter';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
 
 dotenv.config();
+
+// Setup file logging
+const logFile = path.join(process.cwd(), 'coordinator.log');
+const logStream = fs.createWriteStream(logFile, { flags: 'a' });
+logStream.write(`\n\n========================================================\n`);
+logStream.write(`=== NEW COORDINATOR SESSION: ${new Date().toISOString()} ===\n`);
+logStream.write(`========================================================\n\n`);
+
+const wrapConsole = (originalFn: Function, prefix: string) => {
+  return function (...args: any[]) {
+    const msg = `[${new Date().toISOString()}] ${prefix} ` + args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n';
+    logStream.write(msg);
+    originalFn.apply(console, args);
+  };
+};
+
+console.log = wrapConsole(console.log, '[LOG]');
+console.warn = wrapConsole(console.warn, '[WARN]');
+console.error = wrapConsole(console.error, '[ERROR]');
 
 const fastify = Fastify({ logger: true });
 fastify.register(fastifyWebsocket);
@@ -24,6 +45,7 @@ let kaggleEndpoint = process.env.KAGGLE_ENDPOINT_URL || '';
 
 // Stored provider config — applied to agents when they are created
 let storedProviderConfig: { type: string; endpoint: string; apiKey?: string; model?: string } | null = null;
+let storedCycleMs: number | null = null;
 
 if (supabaseUrl && supabaseKey) {
   setupSupabasePing(supabaseUrl, supabaseKey);
@@ -37,7 +59,16 @@ fastify.register(async (fastify) => {
         const { type, data } = JSON.parse(message.toString());
         const { agentId } = data || {};
 
-        if (!agentId && type !== 'set_supabase' && type !== 'set_endpoint') return;
+        // GLOBAL messages (no agentId required): set_provider, set_supabase, set_endpoint,
+        // set_cycle_ms, export_request — plus inject_thought/set_directive whitelisted for pre-agent bootstrap
+        if (!agentId &&
+            type !== 'set_supabase' &&
+            type !== 'set_endpoint' &&
+            type !== 'set_provider' &&
+            type !== 'set_directive' &&
+            type !== 'inject_thought' &&
+            type !== 'set_cycle_ms' &&
+            type !== 'export_request') return;
 
         let agent = agents.get(agentId);
         if (agent) {
@@ -48,6 +79,7 @@ fastify.register(async (fastify) => {
               console.error(`[Coordinator] Failed to send message to agent ${agentId} socket:`, err);
             }
           });
+          agent.syncState();
         }
 
         switch (type) {
@@ -55,7 +87,7 @@ fastify.register(async (fastify) => {
             if (!agent) {
               agent = new AgentLoop({
                 agentId,
-                cycleMs: 2000,
+                cycleMs: storedCycleMs ?? 2000,
                 sendToFrontend: (msg) => {
                   try {
                     socket.send(JSON.stringify(msg));
@@ -114,6 +146,16 @@ fastify.register(async (fastify) => {
             if (agent) agent.setDirective(data.mode, data.goal);
             break;
 
+          case 'set_cycle_ms': {
+            const { cycleMs } = data;
+            if (typeof cycleMs === 'number' && cycleMs >= 500 && cycleMs <= 10000) {
+              const cycleAgent = agents.get(agentId);
+              if (cycleAgent) cycleAgent.setCycleMs(cycleMs);
+              storedCycleMs = cycleMs;
+            }
+            break;
+          }
+
           case 'export_request':
             if (supabaseUrl && supabaseKey) {
               const exporter = new DatasetExporter(supabaseUrl, supabaseKey);
@@ -128,12 +170,14 @@ fastify.register(async (fastify) => {
             break;
 
           default:
-            console.warn('Unknown message type:', type);
+            console.warn(`server: unrecognized message type '${type}' from client`);
         }
       } catch (err) {
         console.error('WebSocket message error:', err);
       }
     });
+
+    console.log('Client connected');
 
     socket.on('close', () => {
       console.log('Client disconnected');

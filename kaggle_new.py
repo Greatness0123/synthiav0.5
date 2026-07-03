@@ -9,6 +9,12 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+import gc
+import torch
+
+# Force Python garbage collection and clear PyTorch cache
+gc.collect()
+torch.cuda.empty_cache()
 
 # NOTE: Do NOT clear HuggingFace cache — it destroys pre-downloaded model weights on Kaggle.
 
@@ -293,6 +299,7 @@ def build_prompt(payload: dict) -> list:
     skills_list_str = ', '.join(skills) if skills else 'none'
 
     contract_block = f"""OUTPUT CONTRACT:
+CRITICAL: "program_sequence" and "joint_overrides" MUST be nested inside an "actions" object. DO NOT put them at the root level. You MUST include "memory_write", "new_motor_program", and "flag" at the root level.
 Respond ONLY in the format below.
 Your thought stream comes FIRST.
 After your thought stream write exactly: ---ACTION---

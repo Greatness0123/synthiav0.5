@@ -332,3 +332,22 @@ React Component Tree
 ### Export/Supabase Audit Fixes (memoryManager.ts, datasetExporter.ts)
 
 **What changed:** Frame upload path changed from `.jpg` to `.webp`, content type updated to `image/webp`. Dataset exporter downloads frames with correct `.webp` extension. Ensures consistency between capture format and storage format.
+
+### AI Pipeline Fixes (useWorld.ts, payloadBuilder.ts, agentLoop.ts, kaggle_server.py)
+
+**What changed:** Addressed several critical gaps in the AI pipeline identified during the audit:
+- Sent `objects_in_world` in the world state.
+- Wired `motor_program_library` and `known_skills` correctly into the payload.
+- Extracted and forwarded the `upright_preset`.
+- Suppressed false positive "empty action" toasts for actions with valid program sequences.
+- Synchronized the heartbeat counter to the UI.
+- Logged unknown joint names for debugging mismatches.
+- Safely parsed nested `gaze_target` data and updated the prompt contract.
+- Added graceful fallback for silent audio cycles to prevent CLAP failures.
+
+| Benefit | Detail |
+|---------|--------|
+| **Fixed AI Blindness** | The AI can now perceive objects to interact with (e.g. pianos). |
+| **Accurate Motor Libraries** | The AI knows which motor programs exist rather than seeing an empty list. |
+| **Self-Correction** | Supplying the `upright_preset` allows the AI to reference what standing upright looks like. |
+| **Stable CLAP Encoding** | Omitting empty audio arrays prevents Python crashes on the inference server. |

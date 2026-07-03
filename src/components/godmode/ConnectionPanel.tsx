@@ -93,6 +93,7 @@ export const ConnectionPanel: React.FC = () => {
 
     // Send provider config to coordinator
     sendMessage('set_provider', {
+      agentId: 'agent_a',
       type: provider,
       endpoint: inferenceEndpoint,
       apiKey: apiKey || undefined,
@@ -265,7 +266,11 @@ export const ConnectionPanel: React.FC = () => {
             max="5000"
             step="100"
             value={cycleMs}
-            onChange={(e) => setCycleMs(parseInt(e.target.value))}
+            onChange={(e) => {
+              const newValue = parseInt(e.target.value);
+              setCycleMs(newValue);
+              sendMessage('set_cycle_ms', { agentId: 'agent_a', cycleMs: newValue });
+            }}
             className="w-full h-1 bg-bg-elevated rounded-lg appearance-none cursor-pointer accent-accent-blue"
           />
         </div>

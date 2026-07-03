@@ -26,9 +26,9 @@ export const WorldViewport: React.FC = () => {
 
     const interval = setInterval(async () => {
       const worldState = await captureWorldState();
-      if (worldState) {
-        sendMessage('world_state', { ...worldState, agentId: 'agent_a' });
-      }
+      if (!worldState) return;
+
+      sendMessage('world_state', { ...worldState, agentId: 'agent_a' });
 
       const outcomes = detectOutcomes();
       outcomes.forEach(outcome => {

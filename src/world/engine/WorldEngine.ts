@@ -213,7 +213,7 @@ export class WorldEngine {
       try {
         const pipCanvas = document.getElementById('model-input-pip-canvas') as HTMLCanvasElement;
         if (!pipCanvas) {
-          pipError = 'PiP canvas element not found in DOM';
+          // PiP canvas may not be mounted yet or is hidden. This is non-critical.
         } else {
           const ctx = pipCanvas.getContext('2d');
           if (!ctx) {

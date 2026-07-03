@@ -40,7 +40,6 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setHasRehydrated,
     addMasteredSkill,
     incrementHeartbeat,
-    currentRung,
     setInjectionQueue,
     decrementInjectionQueueCount,
     setRung
@@ -84,6 +83,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
         const syncMsg = {
           type: 'set_provider',
           data: {
+            agentId: 'agent_a',
             type: state.provider,
             endpoint: state.inferenceEndpoint,
             apiKey: state.providerApiKey || undefined,
@@ -92,6 +92,12 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
         };
         Logger.info(`[AutoSync] Sending provider config: type=${state.provider}, endpoint=${state.inferenceEndpoint}`);
         socket.send(JSON.stringify(syncMsg));
+      }
+      if (state.cycleMs) {
+        socket.send(JSON.stringify({
+          type: 'set_cycle_ms',
+          data: { agentId: 'agent_a', cycleMs: state.cycleMs },
+        }));
       }
       if (state.supabaseUrl && state.supabaseKey) {
         socket.send(JSON.stringify({ type: 'set_supabase', data: { url: state.supabaseUrl, key: state.supabaseKey } }));
@@ -106,11 +112,13 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
           case 'action':
             Logger.info(`[ACTION_PIPELINE] Received action from coordinator: ${JSON.stringify(data.jointOverrides || {}).substring(0, 100)}`);
             lastInjectedRef.current = !!data.isInjected;
-            if (!data.jointOverrides || Object.keys(data.jointOverrides).length === 0) {
-              synthiaToast.info('AI returned an empty action (no movement)');
+            const hasJointOverrides = Object.keys(data.jointOverrides || {}).length > 0;
+            const hasProgramSequence = Array.isArray(data.programSequence) && data.programSequence.length > 0;
+            if (!hasJointOverrides && !hasProgramSequence) {
+              synthiaToast.warning('AI returned empty action — no movement commanded');
               useLogStore.getState().addEntry('Action: empty (no movement)', 'info');
             } else {
-              const jointCount = Object.keys(data.jointOverrides).length;
+              const jointCount = Object.keys(data.jointOverrides || {}).length;
               synthiaToast.success(`AI moving ${jointCount} joints`);
               useLogStore.getState().addEntry(`Action: moving ${jointCount} joints — [${data.programSequence?.join(', ') || 'none'}]`, 'success');
             }
@@ -124,6 +132,10 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
           case 'thought_token':
             appendThoughtToken(data.token);
+            break;
+
+          case 'heartbeat_sync':
+            useAgentStore.getState().setHeartbeat(data.heartbeat);
             break;
 
           case 'thought_complete':
@@ -155,11 +167,12 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
             addMasteredSkill(data.skillName);
             synthiaToast.success(`Skill Mastered: ${data.skillName}`);
 
-            // Rung progression logic
-            const next = SKILL_RUNGS[currentRung + 1];
+            // Rung progression logic — read rung imperatively to avoid WebSocket reconnect
+            const rung = useAgentStore.getState().currentRung;
+            const next = SKILL_RUNGS[rung + 1];
             if (next && data.skillName.toLowerCase().includes(next.criteria.toLowerCase())) {
-              setRung(currentRung + 1);
-              synthiaToast.success(`Rung ${currentRung + 1} complete: ${next.name}`);
+              setRung(rung + 1);
+              synthiaToast.success(`Rung ${rung + 1} complete: ${next.name}`);
             }
             break;
           }
@@ -252,7 +265,7 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
       socket.onclose = null;
       socket.close();
     };
-  }, [endpoint, reconnectCounter, setStatus, setMetrics, appendThoughtToken, setCurrentThought, addThought, addMemory, appendRehydrationToken, setHasRehydrated, addMasteredSkill, incrementHeartbeat, currentRung, setInjectionQueue, setRung]);
+  }, [endpoint, reconnectCounter]);
 
   return (
     <CoordinatorContext.Provider value={{ sendMessage, setRagdoll }}>

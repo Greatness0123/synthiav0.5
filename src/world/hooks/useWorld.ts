@@ -2,7 +2,7 @@
  * React hook to initialize and manage the World Engine.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { WorldEngine } from "../engine/WorldEngine";
 import { PhysicsEngine } from "../engine/PhysicsEngine";
 import { AudioEngine } from "../engine/AudioEngine";
@@ -573,6 +573,102 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const captureWorldState = useCallback(async () => {
+    if (
+      !worldEngineRef.current ||
+      (!ragdollBuilderRef.current && !humanoidPhysicsBinderRef.current) ||
+      !audioEngineRef.current
+    )
+      return null;
+
+    const renderer = worldEngineRef.current.getRenderer();
+    const scene = worldEngineRef.current.getScene();
+    const camera = worldEngineRef.current.getCamera();
+
+    // Render main view for user (unchanged)
+    renderer.render(scene, camera);
+
+    // Get AI frame from dedicated 448×448 offscreen capture (raw base64, no prefix)
+    const rawFrame = worldEngineRef.current.getLastAIFrame();
+
+    if (!rawFrame || rawFrame === '') {
+      Logger.warn('captureWorldState: frame not yet available, skipping cycle');
+      return null;
+    }
+
+    const frame = rawFrame;
+
+    // Estimate file size: base64 is ~75% of decoded bytes, divide by 1024 for KB
+    const fileSize = (frame.length * 0.75) / 1024;
+
+    (window as any)._synthia_connection_store_metrics?.({
+      frameSize: fileSize,
+    });
+
+    const joints = lastJointStateRef.current;
+    const audioBuffer = await audioEngineRef.current.getBuffer();
+    const audioPcm = audioBuffer ? btoa(String.fromCharCode(...new Uint8Array(audioBuffer.buffer))) : "";
+
+    // Gather contact forces from the active humanoid/ragdoll
+    let contact_forces: Record<string, any> = {};
+    if (useWorldStore.getState().bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
+      contact_forces = humanoidPhysicsBinderRef.current.getContactForces();
+    }
+
+    const objects = objectManagerRef.current
+      ? Array.from(objectManagerRef.current.getObjects().values()).map((obj: any) => ({
+          id: obj.id,
+          type: obj.type,
+          name: obj.name || obj.type,
+          position: {
+            x: obj.mesh?.position.x ?? 0,
+            y: obj.mesh?.position.y ?? 0,
+            z: obj.mesh?.position.z ?? 0
+          },
+          dimensions: obj.dimensions || { w: 1, h: 1, d: 1 },
+          isStatic: obj.isStatic ?? true,
+          interactionZones: obj.interactionZones?.map((z: any) => ({
+            zoneId: z.id || z.zoneId,
+            note: z.note,
+            onContact: z.onContact
+          })) || []
+        }))
+      : [];
+
+    const uprightPreset = humanoidPhysicsBinderRef.current
+      ? humanoidPhysicsBinderRef.current.getUprightPreset()
+      : {};
+
+    return {
+      frame,
+      joints,
+      audio_pcm: audioPcm,
+      contact_forces,
+      objects,
+      uprightPreset,
+      heartbeat: useAgentStore.getState().heartbeat,
+      currentRung: useAgentStore.getState().currentRung,
+      bodyType: useWorldStore.getState().bodyType,
+      currentGoal: useAgentStore.getState().currentGoal,
+      lightState: useWorldStore.getState().lightState,
+      timestamp: Date.now(),
+    };
+  }, []);
+
+  const detectOutcomes = useCallback(() => {
+    const outcomes = [...pendingOutcomesRef.current];
+    pendingOutcomesRef.current = [];
+
+    if (useAgentStore.getState().status === "falling") {
+      outcomes.push({
+        type: "outcome",
+        data: { success: false, reward: -1.0, description: "Agent fell" },
+      });
+    }
+
+    return outcomes;
+  }, []);
+
   return {
     isReady,
     getRagdoll: () => ragdollBuilderRef.current,
@@ -586,64 +682,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
         ragdollBuilderRef.current.push(partName, impulse);
       }
     },
-    captureWorldState: async () => {
-      if (
-        !worldEngineRef.current ||
-        (!ragdollBuilderRef.current && !humanoidPhysicsBinderRef.current) ||
-        !audioEngineRef.current
-      )
-        return null;
-
-      const renderer = worldEngineRef.current.getRenderer();
-      const scene = worldEngineRef.current.getScene();
-      const camera = worldEngineRef.current.getCamera();
-
-      // Render main view for user (unchanged)
-      renderer.render(scene, camera);
-      
-      // Get AI frame from dedicated 448×448 offscreen capture (raw base64, no prefix)
-      const rawFrame = worldEngineRef.current.getLastAIFrame();
-      // Coordinator expects raw base64 — no data URL prefix needed
-      const frame = rawFrame;
-
-      // Estimate file size: base64 is ~75% of decoded bytes, divide by 1024 for KB
-      const fileSize = (frame.length * 0.75) / 1024;
-      
-      (window as any)._synthia_connection_store_metrics?.({
-        frameSize: fileSize,
-      });
-
-      const joints = lastJointStateRef.current;
-      const audioBuffer = await audioEngineRef.current.getBuffer();
-      const audioPcm = audioBuffer ? btoa(String.fromCharCode(...new Uint8Array(audioBuffer.buffer))) : "";
-
-      // Gather contact forces from the active humanoid/ragdoll
-      let contact_forces: Record<string, any> = {};
-      if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
-        contact_forces = humanoidPhysicsBinderRef.current.getContactForces();
-      }
-
-      return {
-        frame,
-        joints,
-        audio_pcm: audioPcm,
-        contact_forces,
-        lightState: worldStore.lightState,
-        timestamp: Date.now(),
-      };
-    },
-    detectOutcomes: () => {
-      const outcomes = [...pendingOutcomesRef.current];
-      pendingOutcomesRef.current = [];
-
-      if (agentStore.status === "falling") {
-        outcomes.push({
-          type: "outcome",
-          data: { success: false, reward: -1.0, description: "Agent fell" },
-        });
-      }
-
-      return outcomes;
-    },
+    captureWorldState,
+    detectOutcomes,
   };
 };

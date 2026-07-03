@@ -83,6 +83,9 @@ export class AudioEngine {
 
     // Returns the current waveform buffer (last 2048 samples)
     const data = this.analyser.getValue() as Float32Array;
+    const rms = Math.sqrt(data.reduce((s, v) => s + v*v, 0) / data.length);
+    if (rms < 0.001) return null;  // silent — omit audio this cycle
+
     return data;
   }
 }

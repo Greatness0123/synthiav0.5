@@ -57,10 +57,31 @@ export class AgentLoop {
 
   setEndpoint(url: string) {
     this.inferenceClient.setEndpoint(url);
+    this.reconnectionManager.updateConfig({ endpoint: url });
+  }
+
+  syncState() {
+    this.config.sendToFrontend({ type: 'connection_status', data: { status: this.reconnectionManager.getStatus() === 'connected' ? 'connected' : 'disconnected', agentId: this.config.agentId } });
+    this.config.sendToFrontend({
+      type: 'heartbeat_sync',
+      data: { 
+        heartbeat: this.payloadBuilder.getHeartbeat(),
+        agentId: this.config.agentId 
+      }
+    });
   }
 
   setProvider(type: string, endpoint: string, apiKey?: string, model?: string) {
     this.inferenceClient.setProvider(type, endpoint, apiKey, model);
+    this.reconnectionManager.updateConfig({ endpoint, providerType: type });
+  }
+
+  setCycleMs(ms: number): void {
+    this.config.cycleMs = ms;
+    if (this.interval) {
+      clearInterval(this.interval);
+      this.interval = setInterval(() => this.cycle(), ms);
+    }
   }
 
   updateSupabase(url: string, key: string) {
@@ -116,7 +137,14 @@ export class AgentLoop {
 
     this.isProcessing = true;
     try {
-      const payload = await this.payloadBuilder.build(this.lastWorldState, this.config.agentId, this.directives);
+      const knownPrograms = await this.motorProgramStore.getLibrary(this.config.agentId);
+      const masteredSkills = await (this as any).skillStore?.getMasteredSkills(this.config.agentId) ?? [];
+
+      const payload = await this.payloadBuilder.build(this.lastWorldState, this.config.agentId, {
+        motorPrograms: knownPrograms,
+        masteredSkills: masteredSkills,
+        ...this.directives
+      });
 
       let result;
       let retries = 0;
@@ -135,6 +163,14 @@ export class AgentLoop {
             continue;
           }
           this.config.sendToFrontend({ type: 'thought_complete', data: { agentId: this.config.agentId } });
+
+          this.config.sendToFrontend({
+            type: 'heartbeat_sync',
+            data: { 
+              heartbeat: this.payloadBuilder.getHeartbeat(),
+              agentId: this.config.agentId 
+            }
+          });
 
           // Forward connection status
           this.config.sendToFrontend({
@@ -282,6 +318,34 @@ export class AgentLoop {
       const cleanJson = jsonStr.replace(/```json/g, '').replace(/```/g, '').trim();
       const data = JSON.parse(cleanJson);
 
+      // Normalize memory_write
+      if (!data.memory_write || typeof data.memory_write !== 'object') {
+        const fallbackSummary = typeof data.memory_write === 'string' ? data.memory_write : 'No summary provided';
+        data.memory_write = { memory_id: 'auto', tier: 3, summary: fallbackSummary };
+      }
+
+      // Normalize actions array to expected format
+      if (Array.isArray(data.actions)) {
+        const programs = data.actions.map((a: any) => a.program_name || a.program || a.action).filter(Boolean);
+        const overrides: Record<string, any> = {};
+        data.actions.forEach((a: any) => {
+          if (a.joint_overrides) Object.assign(overrides, a.joint_overrides);
+          if (a.joint && a.rotation) overrides[a.joint] = a.rotation;
+        });
+        data.actions = {
+          program_sequence: programs,
+          joint_overrides: overrides
+        };
+      } else if (data.actions && Array.isArray(data.actions.motor_sequence)) {
+        // Handle {"actions": [{"motor_sequence": [...]}]} inside a nested object or similar
+        const overrides: Record<string, any> = {};
+        data.actions.motor_sequence.forEach((a: any) => {
+          if (a.joint && a.rotation) overrides[a.joint] = a.rotation;
+        });
+        data.actions.joint_overrides = overrides;
+        data.actions.program_sequence = [data.actions.program_name].filter(Boolean);
+      }
+
       // Validation
       if (!data.actions || !Array.isArray(data.actions.program_sequence)) {
         return null;
@@ -293,16 +357,22 @@ export class AgentLoop {
           let val = data.actions.joint_overrides[joint];
           if (typeof val === 'number') {
             data.actions.joint_overrides[joint] = Math.max(-Math.PI, Math.min(Math.PI, val));
+          } else if (Array.isArray(val)) {
+            // Some models output quaternions/arrays instead of radians, skip clamping or extract the first rotation element
+            data.actions.joint_overrides[joint] = typeof val[0] === 'number' ? val[0] : 0;
           }
         }
       }
 
-      // Default memory_write
-      if (!data.memory_write) {
-        data.memory_write = { memory_id: 'auto', tier: 3, summary: 'No summary provided' };
-      }
+      const gazeTarget = 
+        data.gaze_target ||
+        data.actions?.gaze_target ||
+        null;
 
-      return data;
+      return {
+        ...data,
+        gaze_target: gazeTarget
+      };
     } catch (e: any) {
       console.error(`AgentLoop: JSON parse error — ${e.message}`);
       console.error(`AgentLoop: Full actionJson that failed: ${jsonStr}`);
