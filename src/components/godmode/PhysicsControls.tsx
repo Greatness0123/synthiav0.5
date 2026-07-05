@@ -13,6 +13,7 @@ export const PhysicsControls: React.FC = () => {
     globalFriction, setGlobalFriction,
     showFloor, setShowFloor,
     floorColor, setFloorColor,
+    skyColor, setSkyColor,
     showGrid, setShowGrid
   } = useWorldStore();
 
@@ -44,6 +45,16 @@ export const PhysicsControls: React.FC = () => {
         Environment
       </h3>
       <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Sky Color</label>
+          <input
+            type="color"
+            value={skyColor}
+            onChange={(e) => setSkyColor(e.target.value)}
+            className="w-6 h-6 rounded border-none cursor-pointer bg-transparent p-0"
+          />
+        </div>
+        
         <div className="flex items-center justify-between">
           <label className="text-[10px] uppercase tracking-wider text-text-tertiary">Show Floor</label>
           <button

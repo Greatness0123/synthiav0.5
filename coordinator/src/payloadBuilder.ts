@@ -76,14 +76,17 @@ export class PayloadBuilder {
     const contactForces2 = payload.contact_forces || {};
     const contactCount = Object.values(contactForces2).filter((c: any) => c.contact).length;
 
-    // isGrounded: feet or body touching ground-level surface
-    const isGrounded = contactCount > 0 && bodyHeight < 1.5;
+    // isGrounded: authoritative value from HumanoidPhysicsBinder.getIsGrounded()
+    // Falls back to contact-count heuristic if the frontend doesn't send it.
+    const isGrounded: boolean = (payload as any).isGrounded !== undefined
+      ? (payload as any).isGrounded
+      : (contactCount > 0 && bodyHeight < 1.5);
 
     let postureLabel: string;
     let situationBlock: string;
     if (bodyHeight > 0.8) {
       postureLabel = 'STANDING UPRIGHT';
-      situationBlock = `SITUATION: I am standing on the floor. My feet are on the ground (isGrounded: true). This is normal. Contact sensors indicate floor contact, NOT a ceiling. No emergency action needed.`;
+      situationBlock = `SITUATION: I am standing on the floor. My feet are on the ground. This is normal. Contact sensors indicate floor contact, NOT a ceiling. No emergency action needed.`;
     } else if (bodyHeight > 0.3) {
       postureLabel = 'FALLEN — HIP NEAR GROUND';
       situationBlock = `SITUATION: I have FALLEN. My body is on the FLOOR (hip height ${bodyHeight.toFixed(2)}m). I am NOT trapped against a ceiling. Contact sensors detect the FLOOR beneath me. PRIORITY ACTION: execute 'get_up_from_front' or 'get_up_from_back' motor program to return upright.`;
@@ -132,7 +135,6 @@ export class PayloadBuilder {
     return `CURRENT BODY STATE:
 Head facing: ${facing} (yaw: ${yawDeg}°)
 Posture: ${postureLabel}
-isGrounded: ${isGrounded}
 Hip height: ${bodyHeight.toFixed(2)}m above floor
 Current heartbeat: ${payload.heartbeat}
 Time of day: ${payload.light_state}

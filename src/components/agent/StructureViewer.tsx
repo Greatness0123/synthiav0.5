@@ -1,6 +1,5 @@
 
-
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useUIStore } from '../../store/uiStore';
 import { Cube, Bone, Info } from '@phosphor-icons/react';
 import * as THREE from 'three';
@@ -8,6 +7,8 @@ import * as THREE from 'three';
 export const StructureViewer: React.FC = () => {
   const { selectedEntityId } = useUIStore();
   const [entityData, setEntityData] = useState<any>(null);
+  // Track whether the user is actively typing in the name input
+  const isRenamingRef = useRef(false);
 
   useEffect(() => {
     if (!selectedEntityId) {
@@ -28,18 +29,24 @@ export const StructureViewer: React.FC = () => {
       });
 
       if (found) {
+        const isHumanoid = (found as THREE.Object3D).name.toLowerCase().includes('mixamo') ||
+                    (found as THREE.Object3D).userData.isBone ||
+                    (!!(found as THREE.Object3D).userData.isSynthiaPrimitive && !(found as THREE.Object3D).userData.objectId);
+
         const data: any = {
-          name: (found as THREE.Object3D).name || 'Unnamed Entity',
+          // Only update name from scene if user is NOT actively renaming it
+          name: isRenamingRef.current
+            ? undefined  // will be merged below
+            : ((found as THREE.Object3D).name || 'Unnamed Entity'),
           type: (found as THREE.Object3D).type,
+          objectId: (found as THREE.Object3D).userData.objectId,
           position: (found as THREE.Object3D).position.clone(),
           rotation: (found as THREE.Object3D).rotation.clone(),
-          isHumanoid: (found as THREE.Object3D).name.toLowerCase().includes('mixamo') || 
-                      (found as THREE.Object3D).userData.isBone || 
-                      (!!(found as THREE.Object3D).userData.isSynthiaPrimitive && !(found as THREE.Object3D).userData.objectId),
+          isHumanoid,
           bones: []
         };
 
-        if (data.isHumanoid) {
+        if (isHumanoid) {
           const bones: any[] = [];
           (found as THREE.Object3D).traverse((child) => {
             if ((child as any).isBone || child.name.toLowerCase().includes('mixamo')) {
@@ -62,14 +69,17 @@ export const StructureViewer: React.FC = () => {
           };
         }
 
-        data.objectId = (found as THREE.Object3D).userData.objectId;
-
-        setEntityData(data);
+        // Merge: preserve the user's in-progress name if they are typing
+        setEntityData((prev: any) => ({
+          ...data,
+          name: isRenamingRef.current && prev ? prev.name : data.name,
+        }));
       }
     }, 100);
 
     return () => clearInterval(interval);
   }, [selectedEntityId]);
+
 
   if (!selectedEntityId || !entityData) {
     return (
@@ -89,15 +99,21 @@ export const StructureViewer: React.FC = () => {
           <input
             type="text"
             className="text-xs font-bold bg-transparent border-b border-transparent focus:border-accent-blue outline-none uppercase tracking-tight flex-1"
-            value={entityData.name}
+            value={entityData.name ?? ''}
             onChange={(e) => setEntityData({ ...entityData, name: e.target.value })}
+            onFocus={() => { isRenamingRef.current = true; }}
             onBlur={(e) => {
+              isRenamingRef.current = false;
               if (entityData.objectId) {
                 window.dispatchEvent(new CustomEvent('synthia:rename', { detail: { id: entityData.objectId, name: e.target.value } }));
               }
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+              if (e.key === 'Escape') {
+                isRenamingRef.current = false;
                 e.currentTarget.blur();
               }
             }}

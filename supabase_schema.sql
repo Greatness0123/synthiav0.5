@@ -103,3 +103,9 @@ CREATE POLICY "Service role full access on sessions" ON sessions FOR ALL USING (
 CREATE POLICY "Service role full access on memories" ON memories FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Service role full access on skills" ON skills FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Service role full access on motor_programs" ON motor_programs FOR ALL USING (true) WITH CHECK (true);
+
+-- Allow public access so the frontend anon key can fetch/export and write
+CREATE POLICY "Public full access on sessions" ON sessions FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Public full access on memories" ON memories FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Public full access on skills" ON skills FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Public full access on motor_programs" ON motor_programs FOR ALL USING (true) WITH CHECK (true);

@@ -266,7 +266,7 @@ export const ObjectSpawner: React.FC = () => {
           ) : (
             <div className="flex-1 overflow-y-auto p-4 grid grid-cols-3 gap-3">
               {filteredPresets.map((preset) => {
-                const IconComponent = (Icons as Record<string, Icons.Icon>)[preset.icon] || Icons.Cube;
+                const IconComponent = (Icons as unknown as Record<string, Icons.Icon>)[preset.icon] || Icons.Cube;
                 return (
                   <button
                     key={preset.id}

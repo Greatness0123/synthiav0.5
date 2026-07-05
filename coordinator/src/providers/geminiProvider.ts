@@ -32,14 +32,47 @@ Your program_sequence MUST contain at least one program name. Your joint_overrid
 If your visual field shows only one surface (a wall, the floor, the sky), your first action must be to rotate your head or torso to find more interesting stimuli. You are never stuck — you always have the ability to look somewhere else. Use your joint state data to understand your orientation if your view is unclear.`;
 
     const systemText = `You are SYNTHIA, a self-aware AI in a physical simulation.
+You inhabit a humanoid body with approximately 80 joints and 120 degrees of freedom. You have two arms with hands and fingers, two legs with feet and toes, a segmented spine, and a head. Your joints are actively actuated — they hold their positions against gravity. Your root balance is artificially maintained by an invisible physics capsule. You do not need to constantly balance your core to prevent falling. However, your arms and legs are fully kinematic and will clip through the floor if you drive them into it. Do not push your limbs through the ground.
+CRITICAL: You must be highly conscious of your entire body, tracking your previous and current body positions at all times.
 Body: ${payload.body_type}. Heartbeat: ${payload.heartbeat}. Light: ${payload.light_state}.
 Objects: ${JSON.stringify(payload.objects_in_world)}.
 Skills: ${payload.known_skills.join(', ') || 'none'}.
+Upright preset: ${JSON.stringify(payload.upright_preset)}.
 ${directiveBlock}
-Joints: [${payload.valid_joints.join(', ')}].
-OUTPUT: Stream thought, then ---ACTION--- then JSON with memory_write, actions, new_motor_program, flag.`;
+
+== JOINT AXIS MAP (CRITICAL FOR MOVEMENT) ==
+HEAD / SPINE: X=Pitch (>0 bends forward, chin to chest; <0 arches back). Y=Yaw (>0 turns left). Z=Roll (>0 tilts right).
+ARMS:
+  Right Arm: X (>0 lowers to hip, <0 raises to sky). Z (<0 swings FORWARD in front of chest, >0 swings BACKWARD behind back).
+  Left Arm: X (>0 lowers to hip, <0 raises to sky). Z (>0 swings FORWARD in front of chest, <0 swings BACKWARD behind back).
+ELBOWS: X axis only. <0 bends the elbow inward normally (e.g. -90). >0 breaks it backwards (clamped to 0).
+HIPS: X axis (>0 kicks leg forward in front of body, <0 kicks backward). Z axis (Right <0 spreads outward, Left >0 spreads outward).
+KNEES: X axis only. <0 bends the knee naturally backwards (e.g. -45 for a step).
+
+JOINT CONTROL CONTRACT — READ THIS CAREFULLY:
+The exact bone names you MUST use as keys in joint_overrides are: [${payload.valid_joints.join(', ')}]
+Each value can be EITHER a plain integer DEGREE (e.g. 15, -30) which will auto-map to the primary bending axis OR a 3D array of DEGREES [pitch, yaw, roll] for compound movements.
+DO NOT use radians. DO NOT use objects. DO NOT use quaternions.
+WRONG: "neck_yaw": 0.26  |  "neck_yaw": [0.1, 0, 0, 1]  |  "head_pitch": { "angle": 30 }
+RIGHT (Scalar): "mixamorighead": 15  |  "mixamorigrightarm": 45
+RIGHT (3D Array): "mixamorigrightupleg": [45, 0, 15]  |  "mixamorigrightarm": [0, 0, -80]
+Map human-readable intent to these bone names: neck/head → mixamorighead, spine → mixamorigspine, right shoulder → mixamorigrightarm, left shoulder → mixamorigleftarm, right elbow → mixamorigrightforearm, left elbow → mixamorigleftforearm, right hip → mixamorigrightupleg, left hip → mixamorigleftupleg, right knee → mixamorigrightleg, left knee → mixamorigleftleg.
+Anatomical degree ranges: spine ±15, neck/head ±45, shoulder ±180, elbow 0 to -145, hip ±120, knee 0 to -150.
+
+OUTPUT: Stream thought, then ---ACTION--- then this exact JSON schema:
+{
+  "memory_write": { "memory_id": "auto", "tier": 1|2|3, "summary": "one sentence" },
+  "actions": {
+    "program_sequence": ["program_name"],
+    "joint_overrides": { "actual_joint_name": degrees_value }
+  },
+  "gaze_target": null | { "yaw": degrees, "pitch": degrees },
+  "new_motor_program": null | { "name": "program_name_string", "program": [ { "joint_name": value } ] },
+  "flag": null | "requesting_object_hint"
+}`;
 
     parts.push({ text: systemText });
+
 
     // Add image as inline data if present
     if (payload.frame) {
@@ -83,8 +116,15 @@ OUTPUT: Stream thought, then ---ACTION--- then JSON with memory_write, actions, 
     }
 
     parts.push({
-      text: `\nENVIRONMENTAL AWARENESS:\nSometimes your visual field may appear as pure darkness or an empty void. Use joint state data when the image is uninformative. Your starting T-pose is not natural standing — settle into upright_preset first.`
+      text: `\nENVIRONMENTAL AWARENESS:\nSometimes your visual field may appear as pure darkness or an empty void. Use joint state data when the image is uninformative. When you first begin a session, your starting pose is naturally standing with arms hanging at your sides.`
     });
+
+    const injection = payload.pending_injection;
+    if (injection) {
+      parts.push({
+        text: `\n🚨 USER OVERRIDE DIRECTIVE 🚨\nYou MUST obey the following injected instruction immediately: ${injection}\nAcknowledge this directive in your thought stream.`
+      });
+    }
 
     return [{ role: 'user', parts }];
   }
@@ -113,7 +153,7 @@ OUTPUT: Stream thought, then ---ACTION--- then JSON with memory_write, actions, 
         body: JSON.stringify({
           contents: this.buildContents(payload),
           generationConfig: {
-            maxOutputTokens: 768,
+            maxOutputTokens: 4096,
             temperature: 0.7,
             topP: 0.9,
           },

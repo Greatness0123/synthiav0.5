@@ -35,6 +35,8 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
   const agentStore = useAgentStore();
   const pendingOutcomesRef = useRef<any[]>([]);
   const lastJointStateRef = useRef<Record<string, any>>({});
+  const boundaryViolationCountRef = useRef(0);
+  const BOUNDARY_RESET_FRAMES = 5;
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -102,6 +104,40 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
             });
           }
         });
+
+        const cam = worldEngine.getCameraManager();
+        cam.onDragChanged = (dragging, object) => {
+          if (!object) {
+            objectManager.setDraggingObject(null);
+            return;
+          }
+          let target: THREE.Object3D | null = object;
+          while (target && !target.userData.objectId && target.parent) {
+            target = target.parent;
+          }
+          objectManager.setDraggingObject(
+            dragging && target?.userData.objectId ? target.userData.objectId : null
+          );
+        };
+        cam.onDragEnd = (object) => {
+          let target: THREE.Object3D | null = object;
+          while (target && !target.userData.objectId && target.parent) {
+            target = target.parent;
+          }
+          if (target?.userData.objectId) {
+            objectManager.setObjectPosition(
+              target.userData.objectId,
+              target.position,
+              target.quaternion
+            );
+          } else if (object === humanoidPhysicsBinderRef.current?.getModelRoot()) {
+            humanoidPhysicsBinderRef.current?.setCapsulePosition(
+              object.position.x,
+              object.position.y,
+              object.position.z
+            );
+          }
+        };
 
         const ragdollBuilder = new RagdollBuilder(
           physicsEngine,
@@ -193,8 +229,14 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
               }
 
               if (humanoidBinder.isOutOfWorldBounds()) {
-                Logger.warn('useWorld: humanoid exceeded world boundary — auto reset');
-                humanoidBinder.resetPose(useWorldStore.getState().spawnPoint);
+                boundaryViolationCountRef.current += 1;
+                if (boundaryViolationCountRef.current >= BOUNDARY_RESET_FRAMES) {
+                  Logger.warn('useWorld: humanoid exceeded world boundary — auto reset');
+                  humanoidBinder.resetPose(useWorldStore.getState().spawnPoint);
+                  boundaryViolationCountRef.current = 0;
+                }
+              } else {
+                boundaryViolationCountRef.current = 0;
               }
             } catch (error) {
               Logger.warn('HumanoidPhysicsBinder sync failed:', error);
@@ -273,13 +315,14 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     }
   }, [worldStore.bodyMode, worldStore.bodyType]);
 
-  // Handle floor and grid state
+  // Handle floor, grid, and sky state
   useEffect(() => {
     if (worldEngineRef.current) {
       worldEngineRef.current.updateFloor(worldStore.showFloor, worldStore.floorColor);
       worldEngineRef.current.updateGrid(worldStore.showGrid);
+      worldEngineRef.current.updateSkyColor(worldStore.skyColor);
     }
-  }, [worldStore.showFloor, worldStore.floorColor, worldStore.showGrid]);
+  }, [worldStore.showFloor, worldStore.floorColor, worldStore.showGrid, worldStore.skyColor]);
 
   // Handle object renaming, physics update, and deletion
   useEffect(() => {
@@ -312,45 +355,6 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       window.removeEventListener('synthia:updatePhysics', handleUpdatePhysics);
       window.removeEventListener('synthia:deleteObject', handleDeleteObject);
     };
-  }, []);
-
-  // Hook into TransformControls for physics sync
-  useEffect(() => {
-    if (worldEngineRef.current) {
-      const cam = worldEngineRef.current.getCameraManager();
-      cam.onDragChanged = (dragging, object) => {
-        if (!object) {
-          objectManagerRef.current?.setDraggingObject(null);
-          return;
-        }
-        let target: THREE.Object3D | null = object;
-        while (target && !target.userData.objectId && target.parent) {
-          target = target.parent;
-        }
-        objectManagerRef.current?.setDraggingObject(
-          dragging && target?.userData.objectId ? target.userData.objectId : null
-        );
-      };
-      cam.onDragEnd = (object) => {
-        let target: THREE.Object3D | null = object;
-        while (target && !target.userData.objectId && target.parent) {
-          target = target.parent;
-        }
-        if (target?.userData.objectId) {
-          objectManagerRef.current?.setObjectPosition(
-            target.userData.objectId,
-            target.position,
-            target.quaternion
-          );
-        } else if (object === humanoidPhysicsBinderRef.current?.getModelRoot()) {
-          humanoidPhysicsBinderRef.current?.setCapsulePosition(
-            object.position.x,
-            object.position.y,
-            object.position.z
-          );
-        }
-      };
-    }
   }, []);
 
   // Bug 4 Fix: Subscribe to camera mode and relay to CameraManager
@@ -736,6 +740,10 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       ? humanoidPhysicsBinderRef.current.getUprightPreset()
       : {};
 
+    const isGrounded = humanoidPhysicsBinderRef.current
+      ? humanoidPhysicsBinderRef.current.getIsGrounded()
+      : true;
+
     return {
       frame,
       joints,
@@ -743,6 +751,7 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
       contact_forces,
       objects,
       uprightPreset,
+      isGrounded,
       heartbeat: useAgentStore.getState().heartbeat,
       currentRung: useAgentStore.getState().currentRung,
       bodyType: useWorldStore.getState().bodyType,

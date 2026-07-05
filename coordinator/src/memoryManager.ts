@@ -39,14 +39,14 @@ export class MemoryManager {
     }
   }
 
-  private async ensureSession(sessionId: string, agentId: string): Promise<void> {
+  private async ensureSession(sessionId: string, agentId: string, bodyType: string = 'humanoid'): Promise<void> {
     if (!this.supabase || this.ensuredSessions.has(sessionId)) return;
 
     try {
       const { error } = await this.supabase
         .from('sessions')
         .upsert(
-          { id: sessionId, agent_id: agentId },
+          { id: sessionId, agent_id: agentId, body_type: bodyType },
           { onConflict: 'id', ignoreDuplicates: true }
         );
 
@@ -58,6 +58,32 @@ export class MemoryManager {
       }
     } catch (err) {
       console.error('[MemoryManager] ensureSession exception:', err);
+    }
+  }
+
+  async updateSessionStats(sessionId: string, heartbeats: number, bodyType: string = 'humanoid'): Promise<void> {
+    if (!this.supabase) return;
+    try {
+      await this.ensureSession(sessionId, 'agent_a', bodyType);
+      await this.supabase
+        .from('sessions')
+        .update({ total_heartbeats: heartbeats })
+        .eq('id', sessionId);
+    } catch (err) {
+      console.error('[MemoryManager] updateSessionStats exception:', err);
+    }
+  }
+
+  async endSession(sessionId: string): Promise<void> {
+    if (!this.supabase) return;
+    try {
+      await this.supabase
+        .from('sessions')
+        .update({ ended_at: new Date().toISOString() })
+        .eq('id', sessionId);
+      console.log(`[MemoryManager] Session ended: ${sessionId}`);
+    } catch (err) {
+      console.error('[MemoryManager] endSession exception:', err);
     }
   }
 

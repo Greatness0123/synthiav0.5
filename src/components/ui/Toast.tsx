@@ -1,5 +1,5 @@
 import { Toaster } from 'sonner';
-import { useLogStore, type LogLevel } from '../../store/logStore';
+import { useLogStore } from '../../store/logStore';
 
 /**
  * Custom Toast Provider configuring Sonner (minimal, for overflow/fallback only).

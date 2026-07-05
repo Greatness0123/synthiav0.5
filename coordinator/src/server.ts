@@ -188,6 +188,10 @@ fastify.register(async (fastify) => {
 
     socket.on('close', () => {
       console.log('Client disconnected');
+      agents.forEach(agent => {
+        // Stop the agent loop if client disconnects to properly close the session
+        agent.stop();
+      });
     });
   });
 });

@@ -13,12 +13,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { PhysicsEngine, type ColliderContactState } from './PhysicsEngine';
+import { PhysicsEngine } from './PhysicsEngine';
 import { logger as Logger } from '../../utils/logger';
 import { synthiaToast } from '../../components/ui/Toast';
 import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
 import {
-  clampToAnatomicalLimit,
   getAnatomicalLimitForBone,
   WORLD_BOUNDARY_RADIUS,
 } from '../../constants/anatomicalLimits';
@@ -57,7 +56,7 @@ export class HumanoidPhysicsBinder {
   public friction: number = 0.5;
 
   // Joint lerping system — smooth movement between AI inference cycles
-  private currentTargets: Map<string, number> = new Map();
+  private currentTargets: Map<string, any> = new Map();
   private jointLimits: Map<string, { min: number; max: number }> = new Map();
   private lerpSpeed: number = 0.12; // 12% of remaining distance per frame at 60fps
 
@@ -66,9 +65,18 @@ export class HumanoidPhysicsBinder {
   private modelHeight: number = 1.8;  // full model height (head to foot)
   private capsuleRadius: number = 0.2;
 
+  // Kinematic grounding state — updated every frame in syncVisuals()
+  private _isGrounded: boolean = true;
+  private readonly GROUND_Y: number = 0.0;        // floor plane altitude
+  private readonly GROUND_SNAP_THRESHOLD: number = 0.12; // metres above floor = still "grounded"
+
   // Camera orientation vectors (bind pose)
   private upVector: THREE.Vector3 = new THREE.Vector3(0, 1, 0);
   private forwardVector: THREE.Vector3 = new THREE.Vector3(0, 0, 1);
+
+  // K-GRF (Kinematic Ground Reaction Forces)
+  private previousFootPositions: Map<string, THREE.Vector3> = new Map();
+  private readonly KGRF_MULTIPLIER: number = 150.0; // Force multiplier for foot strokes
 
   // The Y offset from capsule center to model root
   private capsuleCenterY: number = 0;
@@ -208,6 +216,7 @@ export class HumanoidPhysicsBinder {
     if (!this.skeleton) return;
 
     let headPos: THREE.Vector3 | null = null;
+    let headBone: THREE.Bone | null = null;  // FIX: declare headBone properly
     let neckPos: THREE.Vector3 | null = null;
     let leftArmPos: THREE.Vector3 | null = null;
     let rightArmPos: THREE.Vector3 | null = null;
@@ -217,7 +226,10 @@ export class HumanoidPhysicsBinder {
       const worldPos = new THREE.Vector3();
       bone.getWorldPosition(worldPos);
 
-      if (name.includes('head')) headPos = worldPos.clone();
+      if (name.includes('head') && !name.includes('headtop')) {
+        headPos = worldPos.clone();
+        headBone = bone;  // FIX: also capture the bone reference
+      }
       if (name.includes('neck')) neckPos = worldPos.clone();
       if (name.includes('leftarm') && !name.includes('forearm')) leftArmPos = worldPos.clone();
       if (name.includes('rightarm') && !name.includes('forearm')) rightArmPos = worldPos.clone();
@@ -231,7 +243,7 @@ export class HumanoidPhysicsBinder {
 
     if (leftArmPos && rightArmPos && headPos && neckPos) {
       const armVec = new THREE.Vector3().subVectors(rightArmPos, leftArmPos).normalize();
-      this.forwardVector.crossVectors(armVec, this.upVector).normalize();
+      this.forwardVector.crossVectors(this.upVector, armVec).normalize();
     } else {
       this.forwardVector.set(0, 0, 1);
     }
@@ -241,7 +253,6 @@ export class HumanoidPhysicsBinder {
       const headWorldQuat = new THREE.Quaternion();
       headBone.getWorldQuaternion(headWorldQuat);
       const headWorldQuatInv = headWorldQuat.clone().invert();
-      
       this.upVector.applyQuaternion(headWorldQuatInv);
       this.forwardVector.applyQuaternion(headWorldQuatInv);
     }
@@ -313,7 +324,7 @@ export class HumanoidPhysicsBinder {
 
     if (hipY !== null && lowestFootY !== null) {
       this.hipToFootDistance = Math.abs(hipY - lowestFootY);
-      Logger.info(`HumanoidPhysicsBinder: Hip Y=${hipY.toFixed(3)}, Lowest foot Y=${lowestFootY.toFixed(3)}, hipToFootDistance=${this.hipToFootDistance.toFixed(3)}`);
+      Logger.info(`HumanoidPhysicsBinder: Hip Y=${(hipY as number).toFixed(3)}, Lowest foot Y=${(lowestFootY as number).toFixed(3)}, hipToFootDistance=${this.hipToFootDistance.toFixed(3)}`);
     } else {
       Logger.warn('HumanoidPhysicsBinder: Could not find hip or foot bones for height calculation, using default 0.95');
     }
@@ -610,12 +621,76 @@ export class HumanoidPhysicsBinder {
 
     const t = this.capsuleBody.translation();
 
-    // The capsule center is at (t.x, t.y, t.z)
-    // The model root should be at the bottom of the capsule (feet on ground)
-    // Feet Y = capsule center Y - modelHeight/2
-    const feetY = t.y - this.capsuleCenterY;
+    // ── Grounding detection ───────────────────────────────────────────────────
+    // Capsule bottom = centre Y minus half-height. half-height = capsuleCenterY
+    // (which equals modelHeight/2, i.e. the offset from feet to capsule centre).
+    const capsuleBottomY = t.y - this.capsuleCenterY;
+    this._isGrounded = capsuleBottomY <= (this.GROUND_Y + this.GROUND_SNAP_THRESHOLD);
+    // ─────────────────────────────────────────────────────────────────────────
 
-    this.modelRoot.position.set(t.x, feetY, t.z);
+    // 1. Base alignment — smooth small movements to avoid visual teleport flicker
+    const feetY = t.y - this.capsuleCenterY;
+    const targetPos = new THREE.Vector3(t.x, feetY, t.z);
+
+    // Initialize lastVisualPos if missing
+    if (!(this as any).lastVisualPos) {
+      (this as any).lastVisualPos = targetPos.clone();
+    }
+
+    // const lastPos: THREE.Vector3 = (this as any).lastVisualPos;
+    // const dist = lastPos.distanceTo(targetPos);
+
+    // const POSITION_SNAP_THRESHOLD = 0.20; // >20cm = teleport
+    // const POSITION_LERP = 0.55; // lerp factor for small movements
+
+    // if (dist > POSITION_SNAP_THRESHOLD) {
+    //   // Large jump — snap to avoid visual trailing, but also clear foot history
+    //   Logger.warn(`HumanoidPhysicsBinder.syncVisuals: large visual jump detected (${dist.toFixed(3)}m) — snapping and clearing foot history`);
+    //   this.modelRoot.position.copy(targetPos);
+    //   this.previousFootPositions.clear();
+    // } else {
+    //   // Smooth small shifts to reduce oscillation between frames
+    //   this.modelRoot.position.lerpVectors(lastPos, targetPos, POSITION_LERP);
+    // }
+
+    // // store lastVisualPos after movement
+    // (this as any).lastVisualPos = this.modelRoot.position.clone();
+    // this.modelRoot.updateMatrixWorld(true);
+
+    // 2. Option A: Kinematic Floor Clearance Guard
+    let lowestYPoint = Infinity;
+
+    // Traverse the visual bone system frame to compute real world-space altitude bounds
+    this.modelRoot.traverse((child) => {
+      if ((child as THREE.Bone).isBone) {
+        const worldPosition = new THREE.Vector3();
+        child.getWorldPosition(worldPosition);
+
+        if (worldPosition.y < lowestYPoint) {
+          lowestYPoint = worldPosition.y;
+        }
+      }
+    });
+
+    // If any structural bone cuts below the floor plane (Y = 0), apply a small clearance correction.
+    if (lowestYPoint < 0) {
+      const penetrationDepth = Math.abs(lowestYPoint);
+      const MAX_PENETRATION_CORRECTION = 0.04;
+      const correction = Math.min(penetrationDepth, MAX_PENETRATION_CORRECTION);
+
+      if (correction > 0.001) {
+        // Gentle correction instead of instant teleport to avoid oscillation on aggressive poses.
+        this.modelRoot.position.y += correction;
+        this.capsuleBody.setTranslation(
+          { x: t.x, y: t.y + correction, z: t.z },
+          true
+        );
+      } else if (penetrationDepth > 0.08) {
+        Logger.warn(
+          `HumanoidPhysicsBinder: large bone penetration (${penetrationDepth.toFixed(3)}m) — skipping instant correction`
+        );
+      }
+    }
 
     // Update debug spheres to follow bones
     if (this.debugSpheres.size > 0 && this.skeleton) {
@@ -628,6 +703,101 @@ export class HumanoidPhysicsBinder {
           debugSphere.position.copy(worldPos);
         }
       });
+    }
+
+    // ── Kinematic Ground Reaction Forces (K-GRF) ─────────────────────────────
+    this.applyKinematicGroundReactionForces();
+    // ─────────────────────────────────────────────────────────────────────────
+
+    // CRITICAL: Force a final matrix world update AFTER K-GRF may have shifted
+    // modelRoot.position. Any downstream reads of bone world positions (e.g.
+    // getHeadTransform() → camera update) must see the post-physics coordinates,
+    // not the pre-K-GRF stale matrices.
+    this.modelRoot.updateMatrixWorld(true);
+  }
+
+  private applyKinematicGroundReactionForces(): void {
+    if (!this.capsuleBody || !this.capsuleBody.isValid() || !this.modelRoot) return;
+
+    // Use ToeBase instead of Foot, because the Foot bone in Mixamo is the ankle (which hovers at y=0.1+ m)
+    const feetNames = ['mixamoriglefttoebase', 'mixamorigrighttoebase'];
+    let totalImpulse = new THREE.Vector3(0, 0, 0);
+    let totalTorque = new THREE.Vector3(0, 0, 0);
+    // Cache model orientation once to avoid repeated nullability checks
+    const modelQuat = this.modelRoot.quaternion.clone();
+
+    feetNames.forEach((boneName) => {
+      const boneInfo = this.boneInfoMap.get(boneName);
+      if (!boneInfo) return;
+
+      const currentPos = new THREE.Vector3();
+      boneInfo.bone.getWorldPosition(currentPos);
+
+      const previousPos = this.previousFootPositions.get(boneName);
+      if (previousPos) {
+        // If the toe is touching the ground (Y <= 0.15m)
+        if (currentPos.y <= this.GROUND_Y + 0.15) {
+          // Calculate the delta (movement of the foot this frame)
+          const delta = new THREE.Vector3().subVectors(currentPos, previousPos);
+          const deltaMag = delta.length();
+
+          // Ignore sudden pose-driven teleportation of foot bones.
+          // These are not real gait impulses and can otherwise fling the capsule.
+          const MAX_POSE_FOOT_DELTA = 0.18;
+          if (deltaMag > MAX_POSE_FOOT_DELTA) {
+            this.previousFootPositions.set(boneName, currentPos.clone());
+            return;
+          }
+
+          const planarDelta = delta.clone();
+          planarDelta.y = 0;
+          const planarDeltaMag = planarDelta.length();
+
+          if (planarDeltaMag > 0.001) {
+            // Only generate strong ground reaction forces from forward/backward foot strokes.
+            // Sideways pose motion should not violently push the capsule.
+            const modelForward = new THREE.Vector3(0, 0, -1).applyQuaternion(modelQuat);
+            const forwardMotion = planarDelta.clone().projectOnVector(modelForward);
+            const lateralMotion = planarDelta.clone().sub(forwardMotion);
+
+            const forwardMag = forwardMotion.length();
+            const lateralMag = lateralMotion.length();
+
+            if (forwardMag > 0.002) {
+              const grf = forwardMotion.clone().negate().multiplyScalar(this.KGRF_MULTIPLIER);
+              const MAX_GRF_IMPULSE = 16.0;
+              if (grf.length() > MAX_GRF_IMPULSE) {
+                grf.setLength(MAX_GRF_IMPULSE);
+              }
+
+              const capsulePos = this.capsuleBody!.translation();
+              const offsetFromCenter = currentPos.x - capsulePos.x;
+              const torqueY = -grf.z * offsetFromCenter * 5.0;
+              const MAX_TORQUE_Y = 5.0;
+
+              grf.y = 0;
+              totalImpulse.add(grf);
+              totalTorque.y += Math.max(-MAX_TORQUE_Y, Math.min(MAX_TORQUE_Y, torqueY));
+            }
+
+            if (lateralMag > 0.01) {
+              // Apply a much smaller stabilizing torque from sideways foot movement,
+              // but do not translate the capsule laterally aggressively.
+              const lateralTorque = lateralMotion.clone().normalize().multiplyScalar(0.5);
+              totalTorque.y += lateralTorque.x * 0.5;
+            }
+          }
+        }
+      }
+
+      this.previousFootPositions.set(boneName, currentPos.clone());
+    });
+
+    if (totalImpulse.lengthSq() > 0) {
+      this.capsuleBody.applyImpulse(totalImpulse, true);
+    }
+    if (Math.abs(totalTorque.y) > 0) {
+      this.capsuleBody.applyTorqueImpulse(totalTorque, true);
     }
   }
 
@@ -642,12 +812,29 @@ export class HumanoidPhysicsBinder {
   }
 
   /**
-   * Apply an impulse to the capsule (for jumps, pushes, etc.)
+   * Returns true when the capsule base is within GROUND_SNAP_THRESHOLD of the floor plane.
+   * Updated every frame inside syncVisuals().
    */
-  public applyImpulse(impulse: { x: number; y: number; z: number }): void {
-    if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
+  public getIsGrounded(): boolean {
+    return this._isGrounded;
+  }
 
-    this.capsuleBody.applyImpulse(impulse, true);
+  /**
+   * Execute a jump by injecting an upward impulse — only fires when grounded.
+   * The impulse is applied to the Rapier rigid body; gravity naturally
+   * brings the character back down after the ascent arc completes.
+   */
+  public executeJump(force: number = 6.0): void {
+    if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
+    if (!this._isGrounded) {
+      Logger.info('HumanoidPhysicsBinder.executeJump: Ignored — not grounded.');
+      return;
+    }
+    // Clear any downward velocity before injecting the upward burst
+    this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.capsuleBody.applyImpulse({ x: 0, y: force, z: 0 }, true);
+    this._isGrounded = false;
+    Logger.info(`HumanoidPhysicsBinder.executeJump: Jump impulse y=${force} applied.`);
   }
 
   /**
@@ -655,139 +842,145 @@ export class HumanoidPhysicsBinder {
    * No physics joints — just direct skeleton manipulation.
    */
   public setBoneRotation(boneName: string, quaternion: THREE.Quaternion): void {
-    const boneInfo = this.boneInfoMap.get(boneName.toLowerCase().replace(/:/g, ''));
-    if (!boneInfo) return;
+  const boneInfo = this.boneInfoMap.get(boneName.toLowerCase().replace(/:/g, ''));
+  if(!boneInfo) return;
 
-    boneInfo.bone.quaternion.copy(quaternion);
-  }
+  boneInfo.bone.quaternion.copy(quaternion);
+}
 
   /**
    * Set the capsule's world position directly (for teleportation/reset).
    */
   public setCapsulePosition(x: number, y: number, z: number): void {
-    if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
+  if(!this.capsuleBody || !this.capsuleBody.isValid()) return;
 
-    // y here is the feet position, capsule center is offset above
-    const capsuleY = y + this.capsuleCenterY;
-    this.capsuleBody.setTranslation({ x, y: capsuleY, z }, true);
-    this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
-  }
+  // y here is the feet position, capsule center is offset above
+  const capsuleY = y + this.capsuleCenterY;
+  this.capsuleBody.setTranslation({ x, y: capsuleY, z }, true);
+  this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+}
 
   /**
    * Get current joint states for debugging.
    * Returns the capsule body position as a single entry.
    */
-  public getJointState(): Record<string, { position: [number, number, number], rotation: [number, number, number, number] }> {
-    const state: Record<string, any> = {};
+  public getJointState(): Record < string, { position: [number, number, number], rotation: [number, number, number, number] } > {
+  const state: Record<string, any> = { };
 
-    if (this.capsuleBody && this.capsuleBody.isValid()) {
-      const pos = this.capsuleBody.translation();
-      const rot = this.capsuleBody.rotation();
+if (this.capsuleBody && this.capsuleBody.isValid()) {
+  const pos = this.capsuleBody.translation();
+  const rot = this.capsuleBody.rotation();
 
-      state['capsule'] = {
-        position: [pos.x, pos.y, pos.z] as [number, number, number],
-        rotation: [rot.x, rot.y, rot.z, rot.w] as [number, number, number, number],
-      };
-    }
+  state['capsule'] = {
+    position: [pos.x, pos.y, pos.z] as [number, number, number],
+    rotation: [rot.x, rot.y, rot.z, rot.w] as [number, number, number, number],
+  };
+}
 
-    // Also include bone world positions for AI perception
-    if (this.skeleton && this.modelRoot) {
-      this.boneInfoMap.forEach((boneInfo, boneName) => {
-        const worldPos = new THREE.Vector3();
-        boneInfo.bone.getWorldPosition(worldPos);
-        const worldQuat = new THREE.Quaternion();
-        boneInfo.bone.getWorldQuaternion(worldQuat);
+// Also include bone world positions for AI perception
+if (this.skeleton && this.modelRoot) {
+  this.boneInfoMap.forEach((boneInfo, boneName) => {
+    const worldPos = new THREE.Vector3();
+    boneInfo.bone.getWorldPosition(worldPos);
+    const worldQuat = new THREE.Quaternion();
+    boneInfo.bone.getWorldQuaternion(worldQuat);
 
-        state[boneName] = {
-          position: [worldPos.x, worldPos.y, worldPos.z] as [number, number, number],
-          rotation: [worldQuat.x, worldQuat.y, worldQuat.z, worldQuat.w] as [number, number, number, number],
-        };
-      });
-    }
+    state[boneName] = {
+      position: [worldPos.x, worldPos.y, worldPos.z] as [number, number, number],
+      rotation: [worldQuat.x, worldQuat.y, worldQuat.z, worldQuat.w] as [number, number, number, number],
+    };
+  });
+}
 
-    return state;
+return state;
   }
 
   /**
    * Get head transform for camera
    */
   public getHeadTransform(): { position: THREE.Vector3, quaternion: THREE.Quaternion } | null {
-    if (!this.skeleton || !this.modelRoot) return null;
+  if (!this.skeleton || !this.modelRoot) return null;
 
-    // Find head bone
-    let headBone: THREE.Bone | null = null;
-    for (const [name, info] of this.boneInfoMap) {
-      if (name.includes('head')) {
-        headBone = info.bone;
-        break;
-      }
+  // Find head bone
+  let headBone: THREE.Bone | null = null;
+  for (const [name, info] of this.boneInfoMap) {
+    if (name.includes('head')) {
+      headBone = info.bone;
+      break;
     }
-
-    if (!headBone) return null;
-
-    this.modelRoot.updateMatrixWorld(true);
-
-    const headPos = new THREE.Vector3();
-    headBone.getWorldPosition(headPos);
-    const headQuat = new THREE.Quaternion();
-    headBone.getWorldQuaternion(headQuat);
-
-    // Dynamic up/forward based on current head orientation
-    const currentUp = this.upVector.clone().applyQuaternion(headQuat);
-    const currentForward = this.forwardVector.clone().applyQuaternion(headQuat);
-
-    // Eye position: at the face plane, looking forward.
-    // Head bone is at skull center. 20cm forward clears the face mesh.
-    const eyePos = headPos.clone()
-      .add(currentForward.clone().multiplyScalar(0.20));
-
-    const lookTarget = eyePos.clone().add(currentForward.clone().multiplyScalar(50));
-
-    const camMatrix = new THREE.Matrix4().lookAt(eyePos, lookTarget, currentUp);
-    const camQuat = new THREE.Quaternion().setFromRotationMatrix(camMatrix);
-
-    return {
-      position: eyePos,
-      quaternion: camQuat,
-    };
   }
+
+  if (!headBone) return null;
+
+  this.modelRoot.updateMatrixWorld(true);
+
+  const headPos = new THREE.Vector3();
+  headBone.getWorldPosition(headPos);
+  const headQuat = new THREE.Quaternion();
+  headBone.getWorldQuaternion(headQuat);
+
+  // this.upVector and this.forwardVector are pre-computed in calculateCameraVectors()
+  // from the real bind-pose bone geometry (arm vector cross neck-to-head vector),
+  // then transformed into head-bone local space. Re-apply head quaternion to get
+  // the current world-space camera axes.
+  const forward = this.forwardVector.clone().applyQuaternion(headQuat).normalize();
+  const up = this.upVector.clone().applyQuaternion(headQuat).normalize();
+
+  // ─── DEPTH TUNING ──────────────────────────────────────────────────────────
+  // Change 0.35 to move the eye position forward (+) or backward (-).
+  // Positive = eye in front of the face mesh. Negative = eye inside skull.
+  // Typical range: 0.10 (tight, inside face mesh) to 0.50 (floats in front).
+  const EYE_FORWARD_OFFSET = 0.35;
+  // ──────────────────────────────────────────────────────────────────────────
+
+  const eyePos = headPos.clone().add(forward.clone().multiplyScalar(EYE_FORWARD_OFFSET));
+  const lookTarget = eyePos.clone().add(forward.clone().multiplyScalar(50));
+
+  const camMatrix = new THREE.Matrix4().lookAt(eyePos, lookTarget, up);
+  const camQuat = new THREE.Quaternion().setFromRotationMatrix(camMatrix);
+
+  return {
+    position: eyePos,
+    quaternion: camQuat,
+  };
+}
 
   /**
    * Get contact forces for the capsule collider.
    * Returns a structured object describing active contacts.
    * Only includes bones/body parts with active contact (impulse > 0.01 N·s threshold).
    */
-  public getContactForces(): Record<string, { contact: boolean; impulse_magnitude: number; contact_normal: [number, number, number]; touching: string }> {
-    const result: Record<string, { contact: boolean; impulse_magnitude: number; contact_normal: [number, number, number]; touching: string }> = {};
+  public getContactForces(): Record < string, { contact: boolean; impulse_magnitude: number; contact_normal: [number, number, number]; touching: string } > {
+  const result: Record<string, { contact: boolean; impulse_magnitude: number; contact_normal: [number, number, number]; touching: string }> = { };
 
-    if (!this.capsuleCollider || !this.capsuleBody || !this.capsuleBody.isValid()) return result;
+if (!this.capsuleCollider || !this.capsuleBody || !this.capsuleBody.isValid()) return result;
 
-    const registry = this.physicsEngine.getContactForceRegistry();
-    const colliderHandle = this.capsuleCollider.handle;
-    const state = registry.get(colliderHandle);
+const registry = this.physicsEngine.getContactForceRegistry();
+const colliderHandle = this.capsuleCollider.handle;
+const state = registry.get(colliderHandle);
 
-    if (state && state.inContact && state.impulse_magnitude > 0.01) {
-      // Determine what the capsule is touching based on contact normal direction
-      let touching = 'unknown';
-      const ny = state.contact_normal[1];
-      if (ny > 0.7) {
-        touching = 'floor'; // Contact from below = standing on something
-      } else if (ny < -0.7) {
-        touching = 'ceiling'; // Contact from above = hitting something overhead
-      } else {
-        touching = 'object'; // Lateral contact = touching a wall or object
-      }
+if (state && state.inContact && state.impulse_magnitude > 0.01) {
+  // Determine what the capsule is touching based on contact normal direction
+  let touching = 'unknown';
+  const ny = state.contact_normal[1];
+  if (ny > 0.7) {
+    touching = 'floor'; // Contact from below = standing on something
+  } else if (ny < -0.7) {
+    touching = 'ceiling'; // Contact from above = hitting something overhead
+  } else {
+    touching = 'object'; // Lateral contact = touching a wall or object
+  }
 
-      result['capsule_body'] = {
-        contact: true,
-        impulse_magnitude: Math.round(state.impulse_magnitude * 1000) / 1000,
-        contact_normal: state.contact_normal,
-        touching,
-      };
-    }
+  result['capsule_body'] = {
+    contact: true,
+    impulse_magnitude: Math.round(state.impulse_magnitude * 1000) / 1000,
+    contact_normal: state.contact_normal,
+    touching,
+  };
+}
 
-    return result;
+return result;
   }
 
   /**
@@ -795,10 +988,10 @@ export class HumanoidPhysicsBinder {
    * With single capsule, all pushes go to the capsule.
    */
   public push(_partName: string, impulse: THREE.Vector3): void {
-    if (this.capsuleBody && this.capsuleBody.isValid()) {
-      this.capsuleBody.applyImpulse({ x: impulse.x, y: impulse.y, z: impulse.z }, true);
-      Logger.info(`HumanoidPhysicsBinder: Applied impulse: [${impulse.x.toFixed(2)}, ${impulse.y.toFixed(2)}, ${impulse.z.toFixed(2)}]`);
-    }
+  if(this.capsuleBody && this.capsuleBody.isValid()) {
+  this.capsuleBody.applyImpulse({ x: impulse.x, y: impulse.y, z: impulse.z }, true);
+  Logger.info(`HumanoidPhysicsBinder: Applied impulse: [${impulse.x.toFixed(2)}, ${impulse.y.toFixed(2)}, ${impulse.z.toFixed(2)}]`);
+}
   }
 
   /**
@@ -807,71 +1000,71 @@ export class HumanoidPhysicsBinder {
    * Ragdoll: capsule goes limp — low damping, gravity pulls it down, no motor control.
    */
   public setMode(mode: 'rigid' | 'ragdoll'): void {
-    if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
+  if(!this.capsuleBody || !this.capsuleBody.isValid()) return;
 
-    if (mode === 'rigid') {
-      this.capsuleBody.setLinearDamping(2.0);
-      this.capsuleBody.setAngularDamping(8.0);
-      this.capsuleBody.lockRotations(false);
-      this.resetToBindPose();
-      Logger.info('HumanoidPhysicsBinder: Switched to RIGID mode — motors active, can topple under imbalance');
-    } else {
-      // Ragdoll: unlock rotations, reduce damping so capsule falls limp
-      this.capsuleBody.lockRotations(false);
-      this.capsuleBody.setLinearDamping(0.0);
-      this.capsuleBody.setAngularDamping(0.5);
-      // Give a small push so it doesn't just stay frozen
-      this.capsuleBody.applyImpulse({ x: 0, y: -1.0, z: 0 }, true);
-      this.capsuleBody.applyTorqueImpulse({ x: 1.0, y: 0.5, z: 0.8 }, true);
-      Logger.info('HumanoidPhysicsBinder: Switched to RAGDOLL mode — capsule limp, rotations unlocked');
-    }
+  if(mode === 'rigid') {
+  this.capsuleBody.setLinearDamping(2.0);
+  this.capsuleBody.setAngularDamping(8.0);
+  this.capsuleBody.lockRotations(false, true);
+  this.resetToBindPose();
+  Logger.info('HumanoidPhysicsBinder: Switched to RIGID mode — motors active, can topple under imbalance');
+} else {
+  // Ragdoll: unlock rotations, reduce damping so capsule falls limp
+  this.capsuleBody.lockRotations(false, true);
+  this.capsuleBody.setLinearDamping(0.0);
+  this.capsuleBody.setAngularDamping(0.5);
+  // Give a small push so it doesn't just stay frozen
+  this.capsuleBody.applyImpulse({ x: 0, y: -1.0, z: 0 }, true);
+  this.capsuleBody.applyTorqueImpulse({ x: 1.0, y: 0.5, z: 0.8 }, true);
+  Logger.info('HumanoidPhysicsBinder: Switched to RAGDOLL mode — capsule limp, rotations unlocked');
+}
   }
 
   /**
    * Get current build step
    */
   public getBuildStep(): string {
-    return this.buildStep || 'UNINITIALIZED';
-  }
+  return this.buildStep || 'UNINITIALIZED';
+}
 
   /**
    * Get current motor settings
    */
   public getMotorSettings(): { stiffness: number, damping: number, gravity: number, friction: number } {
-    return {
-      stiffness: this.currentStiffness,
-      damping: this.currentDamping,
-      gravity: this.gravity,
-      friction: this.friction,
-    };
-  }
+  return {
+    stiffness: this.currentStiffness,
+    damping: this.currentDamping,
+    gravity: this.gravity,
+    friction: this.friction,
+  };
+}
 
   /**
    * Console-accessible method to progress to the next step
    */
-  public async nextStep(): Promise<boolean> {
-    if (!this.isLoaded) {
-      Logger.error('HumanoidPhysicsBinder: Model not loaded yet');
-      return false;
-    }
+  public async nextStep(): Promise < boolean > {
+  if(!this.isLoaded) {
+  Logger.error('HumanoidPhysicsBinder: Model not loaded yet');
+  return false;
+}
 
-    const currentStep = this.buildStep;
+const currentStep = this.buildStep;
 
-    if (currentStep === null || currentStep === 'A') {
-      Logger.info('HumanoidPhysicsBinder: Progressing A → B: Creating capsule body...');
-      return this.createRigidBodiesAndColliders();
-    } else if (currentStep === 'B') {
-      Logger.info('HumanoidPhysicsBinder: Progressing B → C: (no-op for single capsule)...');
-      return this.createJointsWithZeroMotors();
-    } else if (currentStep === 'C') {
-      Logger.info('HumanoidPhysicsBinder: Progressing C → D: Finalizing...');
-      return this.activateMotorsWithStiffnessAndDamping(20, 5);
-    } else if (currentStep === 'D') {
-      Logger.warn('HumanoidPhysicsBinder: Already at final step D.');
-      return true;
-    }
+if (currentStep === null || currentStep === 'A') {
+  Logger.info('HumanoidPhysicsBinder: Progressing A → B: Creating capsule body...');
+  return this.createRigidBodiesAndColliders();
+} else if (currentStep === 'B') {
+  Logger.info('HumanoidPhysicsBinder: Progressing B → C: (no-op for single capsule)...');
+  return this.createJointsWithZeroMotors();
+} else if (currentStep === 'C') {
+  Logger.info('HumanoidPhysicsBinder: Progressing C → D: Finalizing...');
+  return this.activateMotorsWithStiffnessAndDamping(20, 5);
+} else if (currentStep === 'D') {
+  Logger.warn('HumanoidPhysicsBinder: Already at final step D.');
+  return true;
+}
 
-    return false;
+return false;
   }
 
   /**
@@ -881,7 +1074,7 @@ export class HumanoidPhysicsBinder {
   public getUprightPreset(): Record<string, number> {
     const preset: Record<string, number> = {};
     this.currentTargets.forEach((val, key) => {
-      preset[key] = val;
+      preset[key] = (val as any).scalar ?? (val as any).x ?? (typeof val === 'number' ? val : 0);
     });
     return preset;
   }
@@ -889,35 +1082,176 @@ export class HumanoidPhysicsBinder {
   /**
    * Set motor targets for joint lerping with anatomical validation.
    */
-  public setMotorTargets(
-    targets: Record<string, number | number[]>
-  ): ActionApplyResult {
-    const applied: string[] = [];
-    const rejected: RejectedAction[] = [];
+  /**
+   * Maps human-readable joint names the LLM uses to actual Mixamo bone canonical names.
+   * This is the critical bridge that allows the AI to say "neck_yaw" and have it
+   * apply to the real "mixamorighead" bone.
+   */
+  private resolveJointAlias(name: string): string {
+  const JOINT_ALIASES: Record<string, string> = {
+    // Head / Neck
+    'head_yaw': 'mixamorighead',
+    'head_pitch': 'mixamorighead',
+    'head_roll': 'mixamorighead',
+    'neck_yaw': 'mixamorighead',
+    'neck_pitch': 'mixamorighead',
+    'neck_roll': 'mixamorighead',
+    // Spine / Torso — there is NO 'torso' bone in Mixamo. Map to upper spine segments.
+    'torso_yaw': 'mixamorigspine2',
+    'torso_pitch': 'mixamorigspine2',
+    'torso_roll': 'mixamorigspine2',
+    'spine_yaw': 'mixamorigspine',
+    'spine_pitch': 'mixamorigspine',
+    'spine1_yaw': 'mixamorigspine1',
+    'spine1_pitch': 'mixamorigspine1',
+    'spine2_yaw': 'mixamorigspine2',
+    'spine2_pitch': 'mixamorigspine2',
+    'hips_yaw': 'mixamorigspine',
+    'lower_back_yaw': 'mixamorigspine',
+    'upper_back_yaw': 'mixamorigspine2',
+    // Right Arm
+    'right_shoulder_pitch': 'mixamorigrightarm',
+    'right_shoulder_roll': 'mixamorigrightarm',
+    'right_shoulder_yaw': 'mixamorigrightarm',
+    'right_elbow_flex': 'mixamorigrightforearm',
+    'right_elbow': 'mixamorigrightforearm',
+    'right_wrist_yaw': 'mixamorigrighthand',
+    'right_wrist': 'mixamorigrighthand',
+    // Left Arm
+    'left_shoulder_pitch': 'mixamorigleftarm',
+    'left_shoulder_roll': 'mixamorigleftarm',
+    'left_shoulder_yaw': 'mixamorigleftarm',
+    'left_elbow_flex': 'mixamorigleftforearm',
+    'left_elbow': 'mixamorigleftforearm',
+    'left_wrist_yaw': 'mixamoriglefthand',
+    'left_wrist': 'mixamoriglefthand',
+    // Right Leg
+    'right_hip_pitch': 'mixamorigrightupleg',
+    'right_hip_roll': 'mixamorigrightupleg',
+    'right_hip_yaw': 'mixamorigrightupleg',
+    'right_knee_flex': 'mixamorigrightleg',
+    'right_knee': 'mixamorigrightleg',
+    'right_ankle_pitch': 'mixamorigrightfoot',
+    'right_ankle_roll': 'mixamorigrightfoot',
+    'right_ankle': 'mixamorigrightfoot',
+    // Left Leg
+    'left_hip_pitch': 'mixamorigleftupleg',
+    'left_hip_roll': 'mixamorigleftupleg',
+    'left_hip_yaw': 'mixamorigleftupleg',
+    'left_knee_flex': 'mixamorigleftleg',
+    'left_knee': 'mixamorigleftleg',
+    'left_ankle_pitch': 'mixamorigleftfoot',
+    'left_ankle_roll': 'mixamorigleftfoot',
+    'left_ankle': 'mixamorigleftfoot',
+  };
+  return JOINT_ALIASES[name] ?? name;
+}
 
-    if (this.buildStep !== 'D') {
-      return { applied, rejected };
+  public setMotorTargets(
+  targets: Record<string, number | number[]>
+): ActionApplyResult {
+  const applied: string[] = [];
+  const rejected: RejectedAction[] = [];
+
+  if (this.buildStep !== 'D') {
+    return { applied, rejected };
+  }
+
+  for (const [boneName, target] of Object.entries(targets)) {
+    // First resolve any human-readable alias (e.g. "neck_yaw" → "mixamorighead")
+    const aliasedName = this.resolveJointAlias(boneName.toLowerCase().replace(/:/g, ''));
+    const canonical = aliasedName;
+
+    if (!this.boneInfoMap.has(canonical)) {
+      rejected.push({
+        joint: boneName,
+        reason: 'unknown_joint',
+        requested: target,
+      });
+      continue;
     }
 
-    for (const [boneName, target] of Object.entries(targets)) {
-      const canonical = boneName.toLowerCase().replace(/:/g, '');
-
-      if (!this.boneInfoMap.has(canonical)) {
-        rejected.push({
-          joint: boneName,
-          reason: 'unknown_joint',
-          requested: target,
-        });
-        continue;
+    let parsedTarget: any = null;
+    try {
+      if (Array.isArray(target)) {
+        if (target.length === 4) {
+          // Quaternion payload: [x, y, z, w]
+          parsedTarget = {
+            x: target[0],
+            y: target[1],
+            z: target[2],
+            w: target[3],
+            isQuaternion: true,
+          };
+        } else if (target.length === 3) {
+          // Euler payload: [x, y, z]
+          parsedTarget = {
+            x: target[0],
+            y: target[1],
+            z: target[2],
+            isQuaternion: false,
+          };
+        } else if (target.length === 2) {
+          // Partial Euler / 2D rotation shorthand
+          parsedTarget = {
+            x: target[0],
+            y: target[1],
+            z: 0,
+            isQuaternion: false,
+          };
+        } else {
+          // Fallback: use first value as scalar
+          parsedTarget = {
+            scalar: target[0],
+            isScalar: true,
+          };
+        }
+      } else if (typeof target === 'number') {
+        parsedTarget = {
+          scalar: target,
+          isScalar: true,
+        };
+      } else if (typeof target === 'object' && target !== null) {
+        if ('angle' in target) {
+          parsedTarget = {
+            scalar: (target as any).angle * (Math.PI / 180),
+            isScalar: true,
+          };
+        } else if ('x' in target || 'y' in target || 'z' in target) {
+          parsedTarget = {
+            x: (target as any).x ?? 0,
+            y: (target as any).y ?? 0,
+            z: (target as any).z ?? 0,
+            isQuaternion: false,
+          };
+        } else {
+          parsedTarget = {
+            scalar: Number(target),
+            isScalar: true,
+          };
+        }
+      } else if (typeof target === 'string') {
+        const parsedNumber = parseFloat(target);
+        parsedTarget = {
+          scalar: isNaN(parsedNumber) ? 0 : parsedNumber,
+          isScalar: true,
+        };
       }
+    } catch (err) {
+      Logger.warn(`Failed to parse joint payload for ${boneName}`, err);
+      parsedTarget = { scalar: 0, isScalar: true };
+    }
 
-      const targetValue = Array.isArray(target) ? target[0] : target;
-      const limits = this.jointLimits.get(canonical) ?? getAnatomicalLimitForBone(canonical);
+    if (!parsedTarget) {
+      parsedTarget = { scalar: 0, isScalar: true };
+    }
 
+    const limits = this.jointLimits.get(canonical) ?? getAnatomicalLimitForBone(canonical);
+
+    if (parsedTarget.isScalar && typeof parsedTarget.scalar === 'number') {
+      const targetValue = parsedTarget.scalar;
       let finalValue = targetValue;
       if (limits && (targetValue < limits.min || targetValue > limits.max)) {
-        // CLAMP to anatomical limit instead of rejecting — rejection silently drops
-        // the action which is worse than letting the model move to the nearest safe angle.
         finalValue = Math.max(limits.min, Math.min(limits.max, targetValue));
         rejected.push({
           joint: boneName,
@@ -927,284 +1261,323 @@ export class HumanoidPhysicsBinder {
           limit_max: limits.max,
         });
       }
-
-      this.currentTargets.set(canonical, finalValue);
-      applied.push(boneName);
+      parsedTarget.scalar = finalValue;
+    } else if (!parsedTarget.isQuaternion && typeof parsedTarget.x === 'number' && limits) {
+      parsedTarget.x = Math.max(limits.min, Math.min(limits.max, parsedTarget.x));
     }
 
-    if (rejected.length > 0) {
-      Logger.warn(
-        `setMotorTargets: rejected ${rejected.length} joint(s): ` +
-        rejected.map(r => `${r.joint}(${r.reason})`).join(', ')
-      );
-    }
-
-    return { applied, rejected };
+    this.currentTargets.set(canonical, parsedTarget);
+    applied.push(boneName);
   }
+
+  if (rejected.length > 0) {
+    Logger.warn(
+      `setMotorTargets: rejected ${rejected.length} joint(s): ` +
+      rejected.map(r => `${r.joint}(${r.reason})`).join(', ')
+    );
+  }
+
+  return { applied, rejected };
+}
 
   /**
    * Per-frame motor update — lerps bones toward clamped targets.
    */
   public updateMotorTargets(): void {
-    if (this.buildStep !== 'D') return;
+  if(this.buildStep !== 'D') return;
 
-    this.currentTargets.forEach((targetAngle, canonical) => {
-      const boneInfo = this.boneInfoMap.get(canonical);
-      if (!boneInfo) return;
+  this.currentTargets.forEach((parsedTarget, canonical) => {
+    const boneInfo = this.boneInfoMap.get(canonical);
+    const bindPoseQuat = this.bindPoseQuaternions.get(canonical);
+    if (!boneInfo || !bindPoseQuat) return;
 
-      const clampedTarget = clampToAnatomicalLimit(canonical, targetAngle);
+    const limits = this.jointLimits.get(canonical) || getAnatomicalLimitForBone(canonical);
 
-      let axis: THREE.Vector3;
-      if (canonical.includes('spine') || canonical.includes('neck') || canonical.includes('head')) {
+    let targetDeltaQuat = new THREE.Quaternion();
+
+    if (parsedTarget.isQuaternion && parsedTarget.w !== undefined) {
+      targetDeltaQuat.set(parsedTarget.x, parsedTarget.y, parsedTarget.z, parsedTarget.w).normalize();
+    } else if (parsedTarget.isScalar) {
+      // Scalar fallback: auto-select the best axis for this bone
+      let axis = new THREE.Vector3(1, 0, 0);
+      if (canonical.includes('arm') && !canonical.includes('forearm')) {
         axis = new THREE.Vector3(0, 0, 1);
-      } else if (canonical.includes('shoulder') || canonical.includes('arm') || canonical.includes('forearm') || canonical.includes('hand')) {
-        axis = new THREE.Vector3(1, 0, 0);
-      } else if (canonical.includes('upleg') || canonical.includes('leg')) {
-        axis = new THREE.Vector3(1, 0, 0);
-      } else if (canonical.includes('foot')) {
-        axis = new THREE.Vector3(1, 0, 0);
-      } else {
-        axis = new THREE.Vector3(0, 1, 0);
       }
 
-      const currentAngle = this.extractAngleFromQuat(boneInfo.bone.quaternion.clone(), axis);
-      let newAngle = currentAngle + (clampedTarget - currentAngle) * this.lerpSpeed;
-      newAngle = clampToAnatomicalLimit(canonical, newAngle);
+      const currentDeltaQuat = bindPoseQuat.clone().invert().multiply(boneInfo.bone.quaternion);
+      const currentAngle = this.extractAngleFromQuat(currentDeltaQuat, axis);
 
-      const lerpedQuat = new THREE.Quaternion().setFromAxisAngle(axis, newAngle);
-      boneInfo.bone.quaternion.copy(lerpedQuat);
-    });
-  }
+      let targetAngle = parsedTarget.scalar || 0;
+      if (limits) targetAngle = Math.max(limits.min, Math.min(limits.max, targetAngle));
+
+      let newAngle = currentAngle + (targetAngle - currentAngle) * this.lerpSpeed;
+      if (limits) newAngle = Math.max(limits.min, Math.min(limits.max, newAngle));
+
+      targetDeltaQuat.setFromAxisAngle(axis, newAngle);
+    } else {
+      // Full 3D Euler rotation (Pitch, Yaw, Roll)
+      let eulerX = parsedTarget.x || 0;
+      let eulerY = parsedTarget.y || 0;
+      let eulerZ = parsedTarget.z || 0;
+
+      // Apply clamping if available (limits usually only describe the primary hinge)
+      if (limits) {
+        // Typically limits apply to the primary hinge (X). Let's clamp X.
+        eulerX = Math.max(limits.min, Math.min(limits.max, eulerX));
+      }
+
+      const targetEuler = new THREE.Euler(eulerX, eulerY, eulerZ, 'XYZ');
+      const desiredDeltaQuat = new THREE.Quaternion().setFromEuler(targetEuler);
+
+      // Smoothly slerp towards the desired multi-axis rotation
+      const currentDeltaQuat = bindPoseQuat.clone().invert().multiply(boneInfo.bone.quaternion);
+      targetDeltaQuat.copy(currentDeltaQuat).slerp(desiredDeltaQuat, this.lerpSpeed);
+    }
+
+    // Apply the new delta rotation on top of the original bind pose
+    const finalQuat = bindPoseQuat.clone().multiply(targetDeltaQuat);
+    boneInfo.bone.quaternion.copy(finalQuat);
+  });
+}
 
   /**
    * Extract the rotation angle (in radians) from a quaternion around a given axis.
    */
   private extractAngleFromQuat(quat: THREE.Quaternion, axis: THREE.Vector3): number {
-    // Project quaternion rotation onto the desired axis
-    // For small rotations, this approximates the angle
-    const sinHalfAngle = axis.x * quat.x + axis.y * quat.y + axis.z * quat.z;
-    return 2 * Math.asin(Math.max(-1, Math.min(1, sinHalfAngle)));
-  }
+  // Project quaternion rotation onto the desired axis
+  // For small rotations, this approximates the angle
+  const sinHalfAngle = axis.x * quat.x + axis.y * quat.y + axis.z * quat.z;
+  return 2 * Math.asin(Math.max(-1, Math.min(1, sinHalfAngle)));
+}
 
   /**
    * Set the lerp speed for joint smoothing.
    * 0.05 = very slow, 0.12 = default natural, 1.0 = instant snapping.
    */
   public setLerpSpeed(speed: number): void {
-    this.lerpSpeed = Math.max(0.01, Math.min(1.0, speed));
-  }
+  this.lerpSpeed = Math.max(0.01, Math.min(1.0, speed));
+}
 
   /**
    * Execute a named motor program on the capsule.
    * Programs map to capsule impulses/velocity for locomotion.
    */
   public executeProgramSequence(programs: string[]): void {
-    if (this.buildStep !== 'D' || !this.capsuleBody || !this.capsuleBody.isValid()) return;
+  if(this.buildStep !== 'D' || !this.capsuleBody || !this.capsuleBody.isValid()) return;
 
-    for (const program of programs) {
-      const name = program.toLowerCase().replace(/[_\s]/g, '');
+  for(const program of programs) {
+    const name = program.toLowerCase().replace(/[_\s]/g, '');
 
-      if (name.includes('stand') || name.includes('upright') || name.includes('recover') || name.includes('reorient')) {
-        // 1. Kill BOTH linear and angular velocity to completely freeze chaotic physics compounding
-        this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-        this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
-        
-        // 2. Prevent ground-clipping: Fetch current position and tele-transport slightly upward
-        const currentPos = this.capsuleBody.translation();
-        this.capsuleBody.setTranslation({ x: currentPos.x, y: currentPos.y + this.capsuleCenterY, z: currentPos.z }, true);
-        
-        // 3. Reset visual skeleton and underlying joint states to default T/Bind Pose
-        this.resetToBindPose();
-      } else if (name.includes('stepforward') || name.includes('walkforward') || name.includes('forward')) {
-        this.capsuleBody.applyImpulse({ x: 0, y: 0, z: -3.0 }, true);
-      } else if (name.includes('stepbackward') || name.includes('walkbackward') || name.includes('backward')) {
-        this.capsuleBody.applyImpulse({ x: 0, y: 0, z: 3.0 }, true);
-      } else if (name.includes('stepleft') || name.includes('strafeleft') || name.includes('left')) {
-        this.capsuleBody.applyImpulse({ x: -2.5, y: 0, z: 0 }, true);
-      } else if (name.includes('stepright') || name.includes('straferight') || (name.includes('right') && !name.includes('upright'))) {
-        this.capsuleBody.applyImpulse({ x: 2.5, y: 0, z: 0 }, true);
-      } else if (name.includes('jump')) {
-        this.capsuleBody.applyImpulse({ x: 0, y: 5.0, z: 0 }, true);
-      } else if (name.includes('crouch') || name.includes('squat')) {
-        this.capsuleBody.setLinvel({ x: 0, y: -0.5, z: 0 }, true);
-      } else if (name.includes('turnleft') || name.includes('rotateleft')) {
-        this.capsuleBody.applyTorqueImpulse({ x: 0, y: -2.0, z: 0 }, true);
-      } else if (name.includes('turnright') || name.includes('rotateright')) {
-        this.capsuleBody.applyTorqueImpulse({ x: 0, y: 2.0, z: 0 }, true);
-      } else if (name.includes('push') || name.includes('leanforward')) {
-        this.capsuleBody.applyImpulse({ x: 0, y: 0, z: -2.0 }, true);
-      } else if (name.includes('fall') || name.includes('collapse')) {
-        // Let gravity take over — zero damping temporarily
-        this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      }
+    if (name.includes('stand') || name.includes('upright') || name.includes('recover') || name.includes('reorient')) {
+      // 1. Kill BOTH linear and angular velocity to completely freeze chaotic physics compounding
+      this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+
+      // 2. Snap to a safe standing height WITHOUT accumulating — use a fixed safe Y.
+      // capsuleCenterY is the half-height of the capsule. Adding a small 0.05 buffer
+      // keeps the capsule just above the floor plane (Y=0) without bouncing.
+      const currentPos = this.capsuleBody.translation();
+      const safeStandingY = this.capsuleCenterY + 0.05;
+      this.capsuleBody.setTranslation({ x: currentPos.x, y: safeStandingY, z: currentPos.z }, true);
+
+      // 3. Reset visual skeleton and underlying joint states to default T/Bind Pose
+      this.resetToBindPose();
+    } else if (name.includes('jump')) {
+      this.executeJump(6.0);
+    } else if (name.includes('crouch') || name.includes('squat')) {
+      this.capsuleBody.setLinvel({ x: 0, y: -0.5, z: 0 }, true);
+    } else if (name.includes('fall') || name.includes('collapse')) {
+      // Let gravity take over — zero damping temporarily
+      this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    } else {
+      // All other magical locomotion commands (walkforward, strafe, etc) have been removed.
+      // The AI must now physically drive the capsule forward using ground reaction forces (K-GRF)
+      // by placing its feet on the floor and stroking backwards.
     }
   }
+}
 
   /**
    * Reset humanoid to spawn point in upright bind pose.
    */
   public resetPose(spawnPoint: { x: number; y: number; z: number }): void {
-    Logger.info(`HumanoidPhysicsBinder.resetPose: resetting to (${spawnPoint.x}, ${spawnPoint.y}, ${spawnPoint.z})`);
+  Logger.info(`HumanoidPhysicsBinder.resetPose: resetting to (${spawnPoint.x}, ${spawnPoint.y}, ${spawnPoint.z})`);
 
-    if (this.capsuleBody && this.capsuleBody.isValid()) {
-      this.capsuleBody.setTranslation(
-        { x: spawnPoint.x, y: spawnPoint.y + this.capsuleCenterY, z: spawnPoint.z },
-        true
-      );
-      this.capsuleBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-      this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
-      this.capsuleBody.lockRotations(false);
-    }
+  if(this.capsuleBody && this.capsuleBody.isValid()) {
+  this.capsuleBody.setTranslation(
+    { x: spawnPoint.x, y: spawnPoint.y + this.capsuleCenterY, z: spawnPoint.z },
+    true
+  );
+  this.capsuleBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+  this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  this.capsuleBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  this.capsuleBody.lockRotations(false, true);
+}
 
-    this.resetToBindPose();
-    this.syncVisuals();
+this.resetToBindPose();
+this.syncVisuals();
+this.previousFootPositions.clear();
   }
 
   /** True if capsule root is beyond the world safety radius. */
   public isOutOfWorldBounds(): boolean {
-    if (!this.capsuleBody || !this.capsuleBody.isValid()) return false;
-    const t = this.capsuleBody.translation();
-    const dist = Math.sqrt(t.x * t.x + t.z * t.z);
-    return dist > WORLD_BOUNDARY_RADIUS || Math.abs(t.y) > WORLD_BOUNDARY_RADIUS;
-  }
+  if (!this.capsuleBody || !this.capsuleBody.isValid()) return false;
+  const t = this.capsuleBody.translation();
+  const dist = Math.sqrt(t.x * t.x + t.z * t.z);
+  return dist > WORLD_BOUNDARY_RADIUS || Math.abs(t.y) > WORLD_BOUNDARY_RADIUS;
+}
 
   /**
    * Reset all bones to their original bind-pose quaternions and clear motor targets.
    */
   public resetToBindPose(): void {
-    this.currentTargets.clear();
-    this.boneInfoMap.forEach((info, canonical) => {
-      const bindQuat = this.bindPoseQuaternions.get(canonical);
+  this.currentTargets.clear();
+
+  // Inject Natural Arms-Down Stance as the new upright preset target
+  this.currentTargets.set('mixamorigrightarm', { x: 75 * (Math.PI / 180), y: 0, z: 0, isQuaternion: false });
+  this.currentTargets.set('mixamorigleftarm', { x: 75 * (Math.PI / 180), y: 0, z: 0, isQuaternion: false });
+
+  this.boneInfoMap.forEach((info, canonical) => {
+    const bindQuat = this.bindPoseQuaternions.get(canonical);
+    if (bindQuat) {
+      info.bone.quaternion.copy(bindQuat);
+    } else {
+      info.bone.quaternion.identity();
+    }
+
+    // Instantly apply arms down if this is the arm bone so it doesn't lerp down from T-pose on spawn
+    if (canonical === 'mixamorigrightarm' || canonical === 'mixamorigleftarm') {
+      const targetEuler = new THREE.Euler(75 * (Math.PI / 180), 0, 0, 'XYZ');
+      const targetDeltaQuat = new THREE.Quaternion().setFromEuler(targetEuler);
       if (bindQuat) {
-        info.bone.quaternion.copy(bindQuat);
-      } else {
-        info.bone.quaternion.identity();
+        const finalQuat = bindQuat.clone().multiply(targetDeltaQuat);
+        info.bone.quaternion.copy(finalQuat);
       }
-    });
-  }
+    }
+  });
+}
 
   /**
    * Console-accessible method to adjust motor stiffness and damping while in STEP D
    */
-  public async adjustMotors(stiffness: number, damping: number): Promise<boolean> {
-    if (this.buildStep !== 'D') {
-      Logger.error('HumanoidPhysicsBinder: Must reach STEP D first. Use nextStep() to progress.');
-      return false;
-    }
+  public async adjustMotors(stiffness: number, damping: number): Promise < boolean > {
+  if(this.buildStep !== 'D') {
+  Logger.error('HumanoidPhysicsBinder: Must reach STEP D first. Use nextStep() to progress.');
+  return false;
+}
 
-    this.currentStiffness = stiffness;
-    this.currentDamping = damping;
+this.currentStiffness = stiffness;
+this.currentDamping = damping;
 
-    // Adjust capsule damping based on these values
-    if (this.capsuleBody && this.capsuleBody.isValid()) {
-      this.capsuleBody.setLinearDamping(damping * 0.2);
-    }
+// Adjust capsule damping based on these values
+if (this.capsuleBody && this.capsuleBody.isValid()) {
+  this.capsuleBody.setLinearDamping(damping * 0.2);
+}
 
-    Logger.info(`HumanoidPhysicsBinder: Adjusted capsule damping. stiffness=${stiffness}, damping=${damping}`);
-    return true;
+Logger.info(`HumanoidPhysicsBinder: Adjusted capsule damping. stiffness=${stiffness}, damping=${damping}`);
+return true;
   }
 
   /**
    * Get the model root for selection/movement
    */
   public getModelRoot(): THREE.Group | null {
-    return this.modelRoot;
-  }
+  return this.modelRoot;
+}
 
   /**
    * Get the capsule rigid body for physics interaction
    */
   public getCapsuleBody(): RAPIER.RigidBody | null {
-    return this.capsuleBody;
-  }
+  return this.capsuleBody;
+}
 
   /**
    * Get diagnostic info about current state
    */
-  public getDiagnostics(): Record<string, any> {
-    const capsulePos = this.capsuleBody?.isValid() ? this.capsuleBody.translation() : null;
-    return {
-      buildStep: this.buildStep,
-      isLoaded: this.isLoaded,
-      boneCount: this.boneInfoMap.size,
-      hasCapsuleBody: !!this.capsuleBody,
-      capsulePosition: capsulePos ? [capsulePos.x.toFixed(3), capsulePos.y.toFixed(3), capsulePos.z.toFixed(3)] : null,
-      modelHeight: this.modelHeight,
-      capsuleRadius: this.capsuleRadius,
-      capsuleCenterY: this.capsuleCenterY,
-      hipToFootDistance: this.hipToFootDistance,
-      currentStiffness: this.currentStiffness,
-      currentDamping: this.currentDamping,
-      gravity: this.gravity,
-      friction: this.friction,
-    };
-  }
+  public getDiagnostics(): Record < string, any > {
+  const capsulePos = this.capsuleBody?.isValid() ? this.capsuleBody.translation() : null;
+  return {
+    buildStep: this.buildStep,
+    isLoaded: this.isLoaded,
+    boneCount: this.boneInfoMap.size,
+    hasCapsuleBody: !!this.capsuleBody,
+    capsulePosition: capsulePos ? [capsulePos.x.toFixed(3), capsulePos.y.toFixed(3), capsulePos.z.toFixed(3)] : null,
+    modelHeight: this.modelHeight,
+    capsuleRadius: this.capsuleRadius,
+    capsuleCenterY: this.capsuleCenterY,
+    hipToFootDistance: this.hipToFootDistance,
+    currentStiffness: this.currentStiffness,
+    currentDamping: this.currentDamping,
+    gravity: this.gravity,
+    friction: this.friction,
+  };
+}
 
   /**
    * Clean up all physics and visuals
    */
   public cleanup(): void {
-    // Remove model from scene
-    if (this.modelRoot) {
-      this.scene.remove(this.modelRoot);
-      this.modelRoot.traverse((child) => {
-        if ((child as any).isMesh) {
-          const mesh = child as THREE.Mesh;
-          if (mesh.geometry) {
-            mesh.geometry.dispose();
-          }
-          if (Array.isArray(mesh.material)) {
-            (mesh.material as THREE.Material[]).forEach(m => m.dispose());
-          } else if (mesh.material) {
-            (mesh.material as THREE.Material).dispose();
-          }
-        }
-      });
-      this.modelRoot = null;
-    }
-
-    // Remove debug spheres
-    this.debugSpheres.forEach((sphere) => {
-      this.scene.remove(sphere);
-      if (sphere.geometry) {
-        sphere.geometry.dispose();
+  // Remove model from scene
+  if(this.modelRoot) {
+  this.scene.remove(this.modelRoot);
+  this.modelRoot.traverse((child) => {
+    if ((child as any).isMesh) {
+      const mesh = child as THREE.Mesh;
+      if (mesh.geometry) {
+        mesh.geometry.dispose();
       }
-      if (sphere.material) {
-        (sphere.material as THREE.Material).dispose();
+      if (Array.isArray(mesh.material)) {
+        (mesh.material as THREE.Material[]).forEach(m => m.dispose());
+      } else if (mesh.material) {
+        (mesh.material as THREE.Material).dispose();
       }
-    });
-    this.debugSpheres.clear();
-
-    // Remove capsule physics body
-    if (this.capsuleBody) {
-      try {
-        if (this.capsuleBody.isValid()) {
-          this.physicsEngine.unregisterVelocityClampBody(this.capsuleBody);
-          const world = this.physicsEngine.getWorld();
-          world.removeRigidBody(this.capsuleBody);
-        }
-      } catch (e) {
-        Logger.warn('HumanoidPhysicsBinder: Error removing capsule body during cleanup', e);
-      }
-      this.capsuleBody = null;
     }
+  });
+  this.modelRoot = null;
+}
 
-    if (this.aiCameraHelper) {
-      this.scene.remove(this.aiCameraHelper);
-      this.aiCameraHelper = null;
+// Remove debug spheres
+this.debugSpheres.forEach((sphere) => {
+  this.scene.remove(sphere);
+  if (sphere.geometry) {
+    sphere.geometry.dispose();
+  }
+  if (sphere.material) {
+    (sphere.material as THREE.Material).dispose();
+  }
+});
+this.debugSpheres.clear();
+
+// Remove capsule physics body
+if (this.capsuleBody) {
+  try {
+    if (this.capsuleBody.isValid()) {
+      this.physicsEngine.unregisterVelocityClampBody(this.capsuleBody);
+      const world = this.physicsEngine.getWorld();
+      world.removeRigidBody(this.capsuleBody);
     }
-    this.cameraHelpers.forEach(h => this.scene.remove(h));
-    this.cameraHelpers = [];
+  } catch (e) {
+    Logger.warn('HumanoidPhysicsBinder: Error removing capsule body during cleanup', e);
+  }
+  this.capsuleBody = null;
+}
 
-    this.boneInfoMap.clear();
-    this.bindPoseQuaternions.clear();
-    this.skeleton = null;
-    this.skinnedMesh = null;
+if (this.aiCameraHelper) {
+  this.scene.remove(this.aiCameraHelper);
+  this.aiCameraHelper = null;
+}
+this.cameraHelpers.forEach(h => this.scene.remove(h));
+this.cameraHelpers = [];
 
-    this.isLoaded = false;
-    this.buildStep = null;
-    this.currentStiffness = 0;
-    this.currentDamping = 0;
+this.boneInfoMap.clear();
+this.bindPoseQuaternions.clear();
+this.skeleton = null;
+this.skinnedMesh = null;
+
+this.isLoaded = false;
+this.buildStep = null;
+this.currentStiffness = 0;
+this.currentDamping = 0;
   }
 }

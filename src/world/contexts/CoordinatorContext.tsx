@@ -125,9 +125,6 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
             window.dispatchEvent(new CustomEvent('synthia:action', { detail: data }));
             // Dispatch gaze target to CameraManager
             window.dispatchEvent(new CustomEvent('synthia:gaze', { detail: { gazeTarget: data.gazeTarget } }));
-            if (ragdollRef.current) {
-              ragdollRef.current.applyJointTargets(data.jointOverrides);
-            }
             break;
 
           case 'thought_token':

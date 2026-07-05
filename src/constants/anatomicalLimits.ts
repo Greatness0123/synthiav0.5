@@ -52,16 +52,16 @@ export function getAnatomicalLimitForBone(boneName: string): AnatomicalLimit | n
     return { min: -45 * DEG, max: 45 * DEG };
   }
 
-  // SPINE segments: ±15° per segment
+  // SPINE segments: ±30° per segment to support expressive diagnostic poses
   if (
     n.includes('spine') || n.includes('lumbar') || n.includes('thoracic') ||
     n.includes('chest') || n.includes('hips')
   ) {
-    return { min: -15 * DEG, max: 15 * DEG };
+    return { min: -30 * DEG, max: 30 * DEG };
   }
 
-  // SHOULDER / upper arm
-  if (n.includes('shoulder') || n.includes('upperarm') || n.includes('uparm')) {
+  // SHOULDER / upper arm (Mixamo names them mixamorigRightArm / LeftArm)
+  if (n.includes('shoulder') || n.includes('upperarm') || n.includes('uparm') || (n.includes('arm') && !n.includes('forearm'))) {
     return { min: -180 * DEG, max: 180 * DEG };
   }
 

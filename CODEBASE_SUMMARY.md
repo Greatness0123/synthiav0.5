@@ -7,7 +7,8 @@
 | `PhysicsEngine.ts` | Wraps Rapier 0.19.3 WASM. Creates world (gravity -9.81), static ground plane, EventQueue (autoDrain=true). Provides guarded `step()`, mutation lock, `drainEvents()`. Exposes `getWorld()` and `getEventQueue()`. |
 | `WorldEngine.ts` | Three.js scene manager. Animation loop: step physics → update camera → capture 448×448 AI frame via `captureAIFrame()` → throttled PiP store update (~5fps) → render main view. Click-to-select via raycasting. |
 | `CameraManager.ts` | Three cameras + TransformControls (OrbitControls disabled during drag). `captureAIFrame()` → WebP base64. Gaze offset system. |
-| `HumanoidPhysicsBinder.ts` | Single-capsule character controller with bone rotation motors. `setMotorTargets()` validates anatomical limits and returns `{ applied, rejected }`. Velocity clamp registered with PhysicsEngine. `resetPose()` restores spawn + upright_preset. |
+| `HumanoidPhysicsBinder.ts` | Single-capsule character controller with bone rotation motors. `setMotorTargets()` validates anatomical limits and returns `{ applied, rejected }(play me what a m8iracle feel like in thu=s code you are doing---flourish)
+`. Velocity clamp registered with PhysicsEngine. `resetPose()` restores spawn + upright_preset. Grounded gating temporarily commented out in `syncVisuals()` and `applyKinematicGroundReactionForces()` for rewrite. lines 637-651 and various others (832-851) |
 | `RagdollBuilder.ts` | Per-bone ragdoll (non-humanoid body types). Creates Rapier rigid bodies per joint, connects with spherical impulse joints. Orange sphere visualization. |
 | `ObjectManager.ts` | Spawns/despawns preset and custom-uploaded objects. `spawnCustomModel()` for GLB/GLTF (trimesh terrain, convex hull objects). Skips visual sync during TransformControls drag. |
 | `AudioEngine.ts` | Tone.js piano synthesis (Salamander samples). Streams PCM audio via MediaStreamDestination. Provides `getBuffer()` for AI audio perception and `getStream()` for mic input. |

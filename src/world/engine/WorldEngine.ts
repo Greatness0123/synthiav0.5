@@ -63,16 +63,33 @@ export class WorldEngine {
   private selectionBox: THREE.BoxHelper | null = null;
 
   private setupLights(): void {
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+    // Global ambient bounce light so shadows aren't pitch black
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
     this.scene.add(this.ambientLight);
 
+    // Primary directional sun light to throw structural shadows
     this.directionalLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    this.directionalLight.position.set(10, 10, 10);
+    this.directionalLight.position.set(10, 20, 10);
     this.directionalLight.castShadow = true;
+    
+    // High-res shadow map
+    this.directionalLight.shadow.mapSize.width = 2048;
+    this.directionalLight.shadow.mapSize.height = 2048;
+    
+    // Fit shadow camera bounds
+    this.directionalLight.shadow.camera.far = 50;
+    this.directionalLight.shadow.camera.left = -10;
+    this.directionalLight.shadow.camera.right = 10;
+    this.directionalLight.shadow.camera.top = 10;
+    this.directionalLight.shadow.camera.bottom = -10;
+    
     this.scene.add(this.directionalLight);
   }
 
   private setupEnvironment(): void {
+    // Absolute background color for visual fallback (Sky)
+    this.scene.background = new THREE.Color('#87ceeb');
+
     // Grid Helper
     this.gridHelper = new THREE.GridHelper(1000, 100, 0x444444, 0x222222);
     this.scene.add(this.gridHelper);
@@ -91,6 +108,14 @@ export class WorldEngine {
     this.floorMesh.position.y = -0.01; // Slightly below y=0 to avoid z-fighting with objects resting on 0
     this.floorMesh.receiveShadow = true;
     this.scene.add(this.floorMesh);
+  }
+
+  public updateSkyColor(color: string): void {
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.set(color);
+    } else {
+      this.scene.background = new THREE.Color(color);
+    }
   }
 
   public updateFloor(showFloor: boolean, floorColor: string): void {
@@ -135,7 +160,7 @@ export class WorldEngine {
     );
 
     const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(coords, this.camera);
+    raycaster.setFromCamera(coords, this.cameraManager.getMainCamera());
 
     // If the user clicked on the TransformControls gizmo helper itself,
     // bail out early so we don't accidentally detach the selection.

@@ -22,6 +22,7 @@ interface WorldState {
   dayNightCycleMs: number;
   showFloor: boolean;
   floorColor: string;
+  skyColor: string;
   showGrid: boolean;
   showAICameraHelper: boolean;
   movementSmoothing: number;
@@ -40,6 +41,7 @@ interface WorldState {
   setDayNightCycleMs: (ms: number) => void;
   setShowFloor: (show: boolean) => void;
   setFloorColor: (color: string) => void;
+  setSkyColor: (color: string) => void;
   setShowGrid: (show: boolean) => void;
   setShowAICameraHelper: (show: boolean) => void;
   setMovementSmoothing: (speed: number) => void;
@@ -68,6 +70,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   dayNightCycleMs: 600000,
   showFloor: true,
   floorColor: '#222222',
+  skyColor: '#87ceeb',
   showGrid: true,
   showAICameraHelper: false,
   movementSmoothing: 0.12,
@@ -113,6 +116,10 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     set({ floorColor });
     get().saveSession();
   },
+  setSkyColor: (skyColor) => {
+    set({ skyColor });
+    get().saveSession();
+  },
   setShowGrid: (showGrid) => {
     set({ showGrid });
     get().saveSession();
@@ -148,6 +155,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       showDebugJoints: state.showDebugJoints,
       showFloor: state.showFloor,
       floorColor: state.floorColor,
+      skyColor: state.skyColor,
       showGrid: state.showGrid,
       showAICameraHelper: state.showAICameraHelper,
       movementSmoothing: state.movementSmoothing,

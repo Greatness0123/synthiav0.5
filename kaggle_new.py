@@ -203,10 +203,12 @@ def build_prompt(payload: dict) -> list:
     if body_type == 'humanoid':
         body_block = (
             "You inhabit a humanoid body with approximately 80 joints and 120 degrees of freedom. "
-            "You have two arms with fully articulated hands including all finger phalanges, two legs with feet and all toe joints, "
+            "You have two arms with hands and fingers, two legs with feet and toes, "
             "a segmented spine with lumbar, thoracic and cervical sections, and a head. Your joints are actively actuated — "
-            "they hold their positions against gravity. You do not droop or collapse passively. When you fall you fall stiffly. "
-            "Your primary recovery strategy when fallen is: stabilise spine first, then use arms to push, then drive through legs to return upright."
+            "they hold their positions against gravity. Your root balance is artificially maintained by an invisible physics capsule. "
+            "You do not need to constantly balance your core to prevent falling. However, your arms and legs are fully kinematic and will clip through the floor if you drive them into it. Do not push your limbs through the ground. "
+            "CRITICAL: You must be highly conscious of your entire body, tracking your previous and current body positions at all times. "
+            "You must be explicitly conscious of your joints, manipulating them precisely to control your body and interact with the world."
         )
     elif body_type == 'quadruped':
         body_block = (
@@ -231,6 +233,18 @@ def build_prompt(payload: dict) -> list:
     # BLOCK 3: UPRIGHT PRESET
     upright_preset = payload.get('upright_preset', {})
     upright_block = f"Your 'upright preset' (target default pose) is defined by these joint angles: {json.dumps(upright_preset)}"
+
+    # BLOCK 3B: AXIS MAP
+    axis_block = (
+        "== JOINT AXIS MAP (CRITICAL FOR MOVEMENT) ==\n"
+        "HEAD / SPINE: X=Pitch (>0 bends forward, chin to chest; <0 arches back). Y=Yaw (>0 turns left). Z=Roll (>0 tilts right).\n"
+        "ARMS (from T-Pose):\n"
+        "  Right Arm: X (>0 lowers to hip, <0 raises to sky). Z (<0 swings FORWARD in front of chest, >0 swings BACKWARD behind back).\n"
+        "  Left Arm: X (>0 lowers to hip, <0 raises to sky). Z (>0 swings FORWARD in front of chest, <0 swings BACKWARD behind back).\n"
+        "ELBOWS: X axis only. <0 bends the elbow inward normally (e.g. -90). >0 breaks it backwards (clamped to 0).\n"
+        "HIPS: X axis (>0 kicks leg forward in front of body, <0 kicks backward). Z axis (Right <0 spreads outward, Left >0 spreads outward).\n"
+        "KNEES: X axis only. <0 bends the knee naturally backwards (e.g. -45 for a step).\n"
+    )
 
     # BLOCK 4: TIME AND WORLD
     time_block = f"Current heartbeat: {payload.get('heartbeat')}. Light state: {payload.get('light_state')}."
@@ -281,7 +295,11 @@ def build_prompt(payload: dict) -> list:
 
     # BLOCK 9: INJECTED THOUGHT
     injection = payload.get('pending_injection')
-    injection_block = f"INJECTED THOUGHT: {injection}" if injection else ""
+    injection_block = (
+        f"\n\n🚨 USER OVERRIDE DIRECTIVE 🚨\n"
+        f"You MUST obey the following injected instruction immediately: {injection}\n"
+        f"Acknowledge this directive in your thought stream."
+    ) if injection else ""
 
     # BLOCK 9.5: PERCEPTION SUMMARY (spatial grounding for first-person AI)
     perception_summary = payload.get('perception_summary', '')
@@ -307,9 +325,9 @@ Then the JSON block.
 No text after the JSON.
 
 == JOINT ANGLES — CRITICAL RULES ==
-Joint values MUST be plain numbers in DEGREES (e.g. 15, -30, 90). NOT radians. NOT arrays. NOT quaternions.
-DO NOT output arrays like [0.1, 0, 0, 0.99] — that will cause instant physical collapse.
-Only a single number per joint is accepted: the rotation in degrees around its primary axis.
+Joint values can be EITHER a plain integer DEGREE (e.g. 15, -30, 90) which will auto-map to the primary bending axis OR a 3D array of DEGREES [pitch, yaw, roll] for compound movements.
+DO NOT use radians. DO NOT use objects. DO NOT output quaternions like [0.1, 0, 0, 0.99] — that will cause instant physical collapse.
+If using an array, it must be exactly 3 elements [X, Y, Z].
 Hard anatomical limits enforced by the physics engine (values outside will be clamped):
   - Spine segments (spine, lumbar, thoracic): -15 to +15 degrees
   - Neck / cervical: -60 to +60 degrees
@@ -348,7 +366,13 @@ JSON SCHEMA:
     "joint_overrides": {{ "actual_joint_name": degrees_value }}
   }},
   "gaze_target": null | {{ "yaw": degrees, "pitch": degrees }},
-  "new_motor_program": null | {{ ...full program JSON... }},
+  "new_motor_program": null | {{
+    "name": "program_name_string",
+    "program": [
+      {{ "joint_name": value }},
+      {{ "joint_name": value }}
+    ]
+  }},
   "flag": null | "requesting_object_hint"
 }}"""
 
@@ -358,8 +382,8 @@ JSON SCHEMA:
         "This can happen if you are looking away from any lit surface, if your body has become disoriented, or during initial setup. "
         "This is not cause for alarm — use your joint state data (provided in text alongside the image) to understand your body's actual position and orientation even when the image is uninformative. "
         "If you sense you are disoriented, prioritize returning to your upright_preset joint values as your first action.\n\n"
-        "When you first begin a session, your starting pose is a T-pose (arms extended horizontally to your sides) — this is NOT your natural standing position, it is a default reference pose. "
-        "Your first priority in a new session should be to move your arms down to your sides and settle into your upright_preset stance."
+        "When you first begin a session, your starting pose is naturally standing with arms hanging at your sides, NOT a T-pose. "
+        "You can begin moving naturally from this relaxed position."
     )
 
     physical_feedback = payload.get('physical_feedback')
@@ -372,7 +396,7 @@ JSON SCHEMA:
         )
 
     system_prompt = "\n\n".join(filter(None, [
-        identity_block, body_block, upright_block, time_block, world_block,
+        identity_block, body_block, upright_block, axis_block, time_block, world_block,
         tactile_block, gaze_block, skills_block, directive_block, memory_block, injection_block,
         perception_block, questioning_block, simultaneous_block, environmental_block,
         feedback_block, contract_block

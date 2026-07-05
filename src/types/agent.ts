@@ -31,6 +31,7 @@ export interface Memory {
   isInjected: boolean;
   frameUrl?: string;
   agentId: string;
+  sessionId?: string;
 }
 
 export interface Skill {

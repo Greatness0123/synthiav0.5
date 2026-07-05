@@ -90,6 +90,8 @@ export class AgentLoop {
     }
   }
 
+  private currentSessionId: string | null = null;
+
   updateSupabase(url: string, key: string) {
     this.config.supabaseUrl = url;
     this.config.supabaseKey = key;
@@ -104,6 +106,8 @@ export class AgentLoop {
 
   async start() {
     if (this.interval) return;
+
+    this.currentSessionId = `session_${Date.now()}_${this.config.agentId}`;
 
     // Send rehydration tokens
     const rehydrationSummary = "Reconnecting to neural lattice... archives accessed... current status: operational.";
@@ -121,6 +125,10 @@ export class AgentLoop {
       clearInterval(this.interval);
       this.interval = null;
     }
+    if (this.currentSessionId) {
+      this.memoryManager.endSession(this.currentSessionId);
+      this.currentSessionId = null;
+    }
   }
 
   private async cycle() {
@@ -131,6 +139,11 @@ export class AgentLoop {
       console.log('AgentLoop: Skipping cycle, inference endpoint not set yet.');
       return;
     }
+
+    if (this.currentSessionId) {
+      this.memoryManager.updateSessionStats(this.currentSessionId, this.payloadBuilder.getHeartbeat(), 'humanoid');
+    }
+
     // Dequeue any pending injection and stamp it onto the world state.
     // payloadBuilder reads it from worldState.injected_thought.
     const { item: injectedThought, queue: remainingQueue } = injectionQueue.dequeue(this.config.agentId);
@@ -145,6 +158,9 @@ export class AgentLoop {
     try {
       const knownPrograms = await this.motorProgramStore.getLibrary(this.config.agentId);
       const masteredSkills = await (this as any).skillStore?.getMasteredSkills(this.config.agentId) ?? [];
+
+      // Override the worldState sessionId with the generated true session ID
+      this.lastWorldState.sessionId = this.currentSessionId || `session_${this.config.agentId}`;
 
       const payload = await this.payloadBuilder.build(this.lastWorldState, this.config.agentId, {
         motorPrograms: knownPrograms,
@@ -210,76 +226,87 @@ export class AgentLoop {
         }
       }
 
-      if (actionData) {
-        this.config.sendToFrontend({
-          type: 'action',
-          data: {
-            programSequence: actionData.actions.program_sequence,
-            jointOverrides: actionData.actions.joint_overrides,
-            gazeTarget: actionData.gaze_target || null,
-            isInjected: !!this.lastWorldState.injected_thought,
-            agentId: this.config.agentId
-          }
-        });
+    if (actionData) {
+      this.config.sendToFrontend({
+        type: 'action',
+        data: {
+          programSequence: actionData.actions.program_sequence,
+          jointOverrides: actionData.actions.joint_overrides,
+          gazeTarget: actionData.gaze_target || null,
+          isInjected: !!this.lastWorldState.injected_thought,
+          agentId: this.config.agentId
+        }
+      });
 
-        // Wait for outcome (simplified: we'll handle this via a promise or callback if needed,
-        // but the prompt says "Wait for outcome from frontend (timeout 5000ms)")
-        // For Phase 3, we'll listen for the 'outcome' message in server.ts and route it here.
-        // Since the cycle is periodic, we can store the current cycle info and
-        // write to memory when the outcome arrives or after timeout.
+      const cycleTimestamp = Date.now();
+      const cycleId = `cycle_${cycleTimestamp}`;
+      const cycleData = {
+        id: cycleId,
+        result,
+        actionData,
+        worldState: this.lastWorldState,
+        timestamp: cycleTimestamp,
+        finalized: false
+      };
+      
+      this.pendingCycles.set(cycleId, cycleData);
 
-        const cycleTimestamp = Date.now();
-        this.pendingCycle = {
-          result,
-          actionData,
-          worldState: this.lastWorldState,
-          timestamp: cycleTimestamp
-        };
+      // If no outcome in 5s, we proceed to write memory anyway with 'unknown' outcome
+      setTimeout(() => {
+        const cycle = this.pendingCycles.get(cycleId);
+        if (cycle && !cycle.finalized) {
+            this.finalizeCycle('timeout', cycleId);
+        }
+      }, 5000);
 
-        // If no outcome in 5s, we proceed to write memory anyway with 'unknown' outcome
-        setTimeout(() => {
-          if (this.pendingCycle && this.pendingCycle.timestamp === cycleTimestamp) {
-             this.finalizeCycle('timeout');
-          }
-        }, 5000);
+    } else {
+      this.config.sendToFrontend({ type: 'error', data: { code: 'INVALID_ACTION', message: 'Failed to get valid action from AI' } });
+    }
 
-      } else {
-        this.config.sendToFrontend({ type: 'error', data: { code: 'INVALID_ACTION', message: 'Failed to get valid action from AI' } });
-      }
+  } catch (err: any) {
+    this.config.sendToFrontend({ type: 'error', data: { code: 'CYCLE_ERROR', message: err.message } });
+  } finally {
+    this.isProcessing = false;
+  }
+}
 
-    } catch (err: any) {
-      this.config.sendToFrontend({ type: 'error', data: { code: 'CYCLE_ERROR', message: err.message } });
-    } finally {
-      this.isProcessing = false;
-      // Do NOT null out lastWorldState — keep the last frame so the cycle can keep running
-      // even if the frontend is slow to send the next world_state.
+private pendingCycles: Map<string, any> = new Map();
+
+/**
+ * Convert a data URL string (data:image/jpeg;base64,...) to a Buffer for Supabase storage.
+ */
+private convertFrameToBuffer(frame: any): Buffer | undefined {
+  if (!frame || typeof frame !== 'string') return undefined;
+  try {
+    const base64 = frame.includes(',') ? frame.split(',')[1] : frame;
+    return Buffer.from(base64, 'base64');
+  } catch {
+    return undefined;
+  }
+}
+
+async handleOutcome(outcome: any) {
+  // Finalize the most recent pending cycle
+  let latestCycleId: string | null = null;
+  let latestTs = 0;
+  for (const [id, cycle] of this.pendingCycles.entries()) {
+    if (!cycle.finalized && cycle.timestamp > latestTs) {
+      latestTs = cycle.timestamp;
+      latestCycleId = id;
     }
   }
-
-  private pendingCycle: any = null;
-
-  /**
-   * Convert a data URL string (data:image/jpeg;base64,...) to a Buffer for Supabase storage.
-   */
-  private convertFrameToBuffer(frame: any): Buffer | undefined {
-    if (!frame || typeof frame !== 'string') return undefined;
-    try {
-      const base64 = frame.includes(',') ? frame.split(',')[1] : frame;
-      return Buffer.from(base64, 'base64');
-    } catch {
-      return undefined;
-    }
+  if (latestCycleId) {
+    this.finalizeCycle(outcome, latestCycleId);
   }
+}
 
-  async handleOutcome(outcome: any) {
-    if (!this.pendingCycle) return;
-    this.finalizeCycle(outcome);
-  }
-
-  private async finalizeCycle(outcome: any) {
-    if (!this.pendingCycle) return;
-    const { result, actionData, worldState } = this.pendingCycle;
-    this.pendingCycle = null;
+private async finalizeCycle(outcome: any, cycleId: string) {
+  const cycle = this.pendingCycles.get(cycleId);
+  if (!cycle || cycle.finalized) return;
+  
+  cycle.finalized = true;
+  this.pendingCycles.delete(cycleId);
+  const { result, actionData, worldState } = cycle;
 
     const memoryEntry: MemoryEntry = {
       memory_id: actionData.memory_write.memory_id === 'auto' ? `mem_${Date.now()}` : actionData.memory_write.memory_id,
@@ -313,11 +340,16 @@ export class AgentLoop {
     }
 
     if (actionData.new_motor_program) {
-       await this.motorProgramStore.save({
-         ...actionData.new_motor_program,
-         agent_id: this.config.agentId,
-         body_type: 'humanoid' // Default
-       });
+      if (typeof actionData.new_motor_program === 'object' && actionData.new_motor_program.name && actionData.new_motor_program.program) {
+        await this.motorProgramStore.save({
+          ...actionData.new_motor_program,
+          agent_id: this.config.agentId,
+          body_type: 'humanoid', // Default
+          tier: 'learned'
+        });
+      } else {
+        console.warn(`[AgentLoop] new_motor_program was not a valid object with name/program. Got:`, actionData.new_motor_program);
+      }
     }
   }
 
@@ -365,41 +397,49 @@ export class AgentLoop {
       const DEG_TO_RAD = Math.PI / 180;
       if (data.actions.joint_overrides) {
         for (const joint in data.actions.joint_overrides) {
-          let val = data.actions.joint_overrides[joint];
+          let rawAction = data.actions.joint_overrides[joint];
+          let parsed: any = null;
 
-          if (Array.isArray(val)) {
-            if (val.length === 4) {
-              // Quaternion [x,y,z,w] — extract angle via axis-angle formula
-              const [x, y, z] = val as number[];
-              const axisMag = Math.sqrt(x * x + y * y + z * z);
-              val = 2 * Math.asin(Math.min(1, axisMag));
-              console.warn(`[parseAndValidate] Quaternion [x,y,z,w] for '${joint}' → ${(val as number).toFixed(3)} rad`);
-            } else if (val.length === 3) {
-              // Euler [pitch, yaw, roll] in DEGREES — take the element with the largest absolute value
-              // as the intended primary-axis rotation, then convert to radians.
-              const degrees = (val as number[]).reduce((prev, cur) =>
-                Math.abs(cur) > Math.abs(prev) ? cur : prev, 0);
-              val = degrees * DEG_TO_RAD;
-              console.warn(`[parseAndValidate] Euler array for '${joint}' → picked ${degrees}° → ${(val as number).toFixed(3)} rad`);
-            } else {
-              // Unknown array format — zero out
-              val = 0;
-            }
-          } else if (typeof val === 'number') {
-            // Determine whether the model sent degrees or radians.
-            // Heuristic: if absolute value > Math.PI (3.14), it must be degrees.
-            // Values like 15, -30, 90 are clearly degrees; 0.26 would be radians.
-            // We asked for degrees, so treat any value > 4 as likely degrees.
-            if (Math.abs(val) > Math.PI + 0.1) {
-              val = val * DEG_TO_RAD;
-            }
-            // If value is small (≤ ~3.2) it could already be in radians — keep as-is.
+          if (Array.isArray(rawAction) && rawAction.length === 4) {
+            const x = Number(rawAction[0]) || 0;
+            const y = Number(rawAction[1]) || 0;
+            const z = Number(rawAction[2]) || 0;
+            const mag = Math.sqrt(x*x + y*y + z*z);
+            const angleRad = 2 * Math.asin(Math.min(1, mag));
+            const maxAxis = Math.abs(x) > Math.abs(y) ? (Math.abs(x) > Math.abs(z) ? x : z) : (Math.abs(y) > Math.abs(z) ? y : z);
+            const sign = maxAxis < 0 ? -1 : 1;
+            parsed = { scalar: angleRad * sign, isScalar: true };
+          } else if (Array.isArray(rawAction) && rawAction.length === 3) {
+            const x = Number(rawAction[0]) || 0;
+            const y = Number(rawAction[1]) || 0;
+            const z = Number(rawAction[2]) || 0;
+            const maxDeg = [x, y, z].reduce((a, b) => Math.abs(a) > Math.abs(b) ? a : b, 0);
+            parsed = { scalar: maxDeg, isScalar: true };
+          } else if (typeof rawAction === 'object' && rawAction !== null) {
+            const x = rawAction.x ?? rawAction.pitch ?? 0;
+            const y = rawAction.y ?? rawAction.yaw ?? 0;
+            const z = rawAction.z ?? rawAction.roll ?? 0;
+            parsed = { x: Number(x), y: Number(y), z: Number(z), isQuaternion: false };
+          } else if (typeof rawAction === 'number') {
+            // Keep scalar format so physics engine can auto-select best axis (X or Z)
+            parsed = { scalar: rawAction, isScalar: true };
           } else {
-            val = 0;
+            parsed = { scalar: 0, isScalar: true };
           }
 
-          // Final clamp to ±π
-          data.actions.joint_overrides[joint] = Math.max(-Math.PI, Math.min(Math.PI, val as number));
+          // Convert degrees to radians if necessary
+          if (parsed.isScalar) {
+            let val = parsed.scalar;
+            if (Math.abs(val) > Math.PI + 0.1) val *= DEG_TO_RAD;
+            parsed.scalar = Math.max(-Math.PI, Math.min(Math.PI, val));
+          } else if (!parsed.isQuaternion) {
+            ['x', 'y', 'z'].forEach(axis => {
+              if (Math.abs(parsed[axis]) > Math.PI + 0.1) parsed[axis] *= DEG_TO_RAD;
+              parsed[axis] = Math.max(-Math.PI, Math.min(Math.PI, parsed[axis]));
+            });
+          }
+
+          data.actions.joint_overrides[joint] = parsed;
         }
       }
 

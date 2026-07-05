@@ -40,7 +40,7 @@ export class DatasetExporter {
     }
 
     if (config.includeTiers) query = query.in('tier', config.includeTiers);
-    if (config.excludeInjected) query = query.eq('injected', false);
+    if (config.excludeInjected) query = query.not('injected', 'eq', true);
     if (config.successfulOnly) query = query.neq('outcome', 'failure'); // Simplistic
     if (config.minReward !== undefined) query = query.gte('reward_signal', config.minReward);
 

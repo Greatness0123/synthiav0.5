@@ -253,7 +253,7 @@ export class RagdollBuilder {
     return state;
   }
 
-  public setMode(mode: 'rigid' | 'ragdoll'): void {
+  public setMode(_mode: 'rigid' | 'ragdoll'): void {
     // For now, ragdoll builder doesn't have explicit rigid mode
     // Motors are already configured during build
   }

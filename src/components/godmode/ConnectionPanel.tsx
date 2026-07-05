@@ -14,13 +14,7 @@ const PROVIDER_INFO: Record<ProviderType, { label: string; defaultEndpoint: stri
   custom:     { label: 'Custom (OpenAI-compat)', defaultEndpoint: '', defaultModel: '', needsKey: true },
 };
 
-/** Returns true if the endpoint looks like a default/placeholder (not a real remote URL). */
-function isDefaultEndpoint(ep: string, provider: ProviderType): boolean {
-  if (!ep) return true;
-  if (ep === 'http://localhost:8000/infer') return true;
-  if (ep === PROVIDER_INFO[provider]?.defaultEndpoint) return true;
-  return false;
-}
+
 
 export const ConnectionPanel: React.FC = () => {
   const {
@@ -122,7 +116,7 @@ export const ConnectionPanel: React.FC = () => {
   };
 
   const showApiKey = PROVIDER_INFO[provider].needsKey;
-  const showEndpoint = provider !== 'kaggle' || true; // Always show endpoint
+
 
   return (
     <div className="p-4 border-t border-border">

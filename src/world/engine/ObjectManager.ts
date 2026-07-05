@@ -39,7 +39,25 @@ export class ObjectManager {
   }
 
   public setDraggingObject(id: string | null): void {
+    // If we were dragging something, revert it to dynamic
+    if (this.draggingObjectId && this.draggingObjectId !== id) {
+      const oldObj = this.objects.get(this.draggingObjectId);
+      if (oldObj && oldObj.rigidBody && oldObj.rigidBody.isValid() && oldObj.preset.mass > 0) {
+        oldObj.rigidBody.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+      }
+    }
+
     this.draggingObjectId = id;
+
+    // If we are starting to drag a new dynamic object, make it kinematic
+    if (id) {
+      const newObj = this.objects.get(id);
+      if (newObj && newObj.rigidBody && newObj.rigidBody.isValid() && newObj.preset.mass > 0) {
+        newObj.rigidBody.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+        newObj.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        newObj.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+    }
   }
 
   /** Collect world-space vertices from all meshes under a root. */
@@ -312,6 +330,11 @@ export class ObjectManager {
     
     obj.name = newName;
     obj.mesh.name = newName;
+    
+    // Notify React layer so UI updates instantly
+    if (this.eventCallback) {
+      this.eventCallback('update', { id, action: 'rename', object: obj });
+    }
   }
 
   public updateObjectPhysics(id: string, updates: { mass?: number; friction?: number; restitution?: number }): void {
@@ -381,12 +404,19 @@ export class ObjectManager {
     // To move a dynamic rigid body without fighting the physics engine, 
     // we set it to kinematic position based, move it, then set it back to dynamic
     if (obj.preset.mass > 0) {
-      obj.rigidBody.setTranslation({ x: position.x, y: position.y, z: position.z }, true);
-      if (quaternion) {
-        obj.rigidBody.setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w }, true);
+      if (this.draggingObjectId === id) {
+        obj.rigidBody.setNextKinematicTranslation({ x: position.x, y: position.y, z: position.z });
+        if (quaternion) {
+          obj.rigidBody.setNextKinematicRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w });
+        }
+      } else {
+        obj.rigidBody.setTranslation({ x: position.x, y: position.y, z: position.z }, true);
+        if (quaternion) {
+          obj.rigidBody.setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w }, true);
+        }
+        obj.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        obj.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
       }
-      obj.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      obj.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
   }
 
@@ -436,8 +466,23 @@ export class ObjectManager {
 
   public syncVisuals() {
     this.objects.forEach((obj) => {
-      if (obj.id === this.draggingObjectId) return;
-      if (obj.rigidBody && obj.rigidBody.isValid() && obj.preset.mass > 0) {
+      if (!obj.rigidBody || !obj.rigidBody.isValid()) return;
+
+      if (obj.id === this.draggingObjectId && obj.preset.mass > 0) {
+        // While dragging: push the mesh position INTO the kinematic body
+        obj.rigidBody.setNextKinematicTranslation({
+          x: obj.mesh.position.x,
+          y: obj.mesh.position.y,
+          z: obj.mesh.position.z,
+        });
+        obj.rigidBody.setNextKinematicRotation({
+          x: obj.mesh.quaternion.x,
+          y: obj.mesh.quaternion.y,
+          z: obj.mesh.quaternion.z,
+          w: obj.mesh.quaternion.w,
+        });
+      } else if (obj.preset.mass > 0) {
+        // Normal: pull physics body position OUT to mesh
         const pos = obj.rigidBody.translation();
         const rot = obj.rigidBody.rotation();
         obj.mesh.position.set(pos.x, pos.y, pos.z);

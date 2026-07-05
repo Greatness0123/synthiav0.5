@@ -11,7 +11,9 @@ export type CameraMode = 'third_person' | 'first_person' | 'model_input';
 
 export class CameraManager {
   private thirdPersonCamera: THREE.PerspectiveCamera;
-  private firstPersonCamera: THREE.PerspectiveCamera;
+  /** Chase / 3rd-person follow cam — positioned behind & above the head */
+  private chaseCam: THREE.PerspectiveCamera;
+  /** True first-person eye cam — locked to the head bone, used for AI perception AND the 'model_input' display view */
   private aiPerceptionCamera: THREE.PerspectiveCamera;
   private renderTarget: THREE.WebGLRenderTarget;
   private aiRenderTarget: THREE.WebGLRenderTarget;
@@ -23,6 +25,8 @@ export class CameraManager {
   // Gaze offset system — AI can look around within its field of view
   private gazeOffset: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
   private targetGazeOffset: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
+  /** When non-null, gaze is driven by a world-space look target instead of yaw/pitch */
+  private gazeWorldTarget: THREE.Vector3 | null = null;
   private gazeSmoothing: number = 0.1; // lerp factor per frame
 
   // Dedicated AI frame capture (448×448 for Qwen2.5-VL native tile size)
@@ -39,9 +43,12 @@ export class CameraManager {
     this.thirdPersonCamera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
     this.thirdPersonCamera.position.set(5, 2, 5);
 
-    this.firstPersonCamera = new THREE.PerspectiveCamera(90, width / height, 0.01, 100);
-    this.firstPersonCamera.position.set(0, 3, -4);
-    this.firstPersonCamera.lookAt(0, 1, 0);
+    // Chase cam: starts behind/above the model and follows it via lerp
+    this.chaseCam = new THREE.PerspectiveCamera(90, width / height, 0.01, 100);
+    this.chaseCam.position.set(0, 5, -6);
+    this.chaseCam.lookAt(0, 1.5, 0);
+
+    // AI eye cam: locked exactly to head bone every frame
     this.aiPerceptionCamera = new THREE.PerspectiveCamera(110, 480 / 270, 0.01, 200);
     // Default position so the PiP shows something before the humanoid loads
     this.aiPerceptionCamera.position.set(0, 1.8, 0.5);
@@ -80,6 +87,8 @@ export class CameraManager {
   }
 
   public update(headMatrix?: THREE.Matrix4, targetPos?: THREE.Vector3): void {
+    const isValidVector = (v: THREE.Vector3) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+
     // Smoothly interpolate gaze offset toward target
     this.gazeOffset.lerp(this.targetGazeOffset, this.gazeSmoothing);
 
@@ -90,31 +99,59 @@ export class CameraManager {
       const headScale = new THREE.Vector3();
       headMatrix.decompose(headPos, headQuat, headScale);
 
-      // Apply gaze offset: rotate the offset by the head quaternion
-      const rotatedGaze = this.gazeOffset.clone().applyQuaternion(headQuat);
-
-      // AI perception camera: first-person (at the face plane, looking forward)
-      this.aiPerceptionCamera.position.copy(headPos).add(rotatedGaze);
-
-      // Look direction: -Z is camera forward in Three.js
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
-      const gazeLookTarget = this.aiPerceptionCamera.position.clone().add(forward.clone().multiplyScalar(50));
-      this.aiPerceptionCamera.up.set(0, 1, 0);
-      this.aiPerceptionCamera.lookAt(gazeLookTarget);
-
-      // User second-person camera: chase cam behind and above the model
-      const chasePos = headPos.clone()
-        .add(new THREE.Vector3(0, 2.0, 0))                      // 2.0m above head
-        .add(forward.clone().negate().multiplyScalar(4));        // 4m behind
-      // Snap to chase position if camera was at origin (never positioned yet),
-      // otherwise lerp smoothly
-      if (this.firstPersonCamera.position.length() < 0.5) {
-        this.firstPersonCamera.position.copy(chasePos);
+      if (!isValidVector(headPos) || !isValidVector(this.gazeOffset)) {
+        Logger.warn('CameraManager.update: invalid head transform or gaze offset detected, skipping update');
       } else {
-        this.firstPersonCamera.position.lerp(chasePos, 0.1);
+        // If the AI set a world-space gaze target, compute the correct yaw/pitch
+        // relative to the CURRENT head position every frame. This avoids the
+        // "rocket launch" bug where a world coord gets stored as a local offset.
+        if (this.gazeWorldTarget) {
+          const toTarget = new THREE.Vector3().subVectors(this.gazeWorldTarget, headPos);
+          const yaw = Math.atan2(toTarget.x, toTarget.z);   // world-space yaw
+          const pitch = Math.atan2(toTarget.y, Math.sqrt(toTarget.x ** 2 + toTarget.z ** 2));
+          // Clamp to safe eye-movement range and convert to the gaze offset space
+          const maxAngle = 0.4;
+          const clampedYaw = Math.max(-maxAngle, Math.min(maxAngle, yaw));
+          const clampedPitch = Math.max(-maxAngle, Math.min(maxAngle, pitch));
+          this.targetGazeOffset.set(
+            Math.sin(clampedYaw) * 2,
+            Math.sin(clampedPitch) * 2,
+            Math.cos(clampedYaw) * Math.cos(clampedPitch) * 2
+          );
+        }
+
+        // Apply gaze offset: rotate the small directional nudge by the head quaternion
+        const rotatedGaze = this.gazeOffset.clone().applyQuaternion(headQuat);
+
+        if (!isValidVector(rotatedGaze)) {
+          Logger.warn('CameraManager.update: invalid rotated gaze detected, skipping camera assignment');
+        } else {
+          // AI perception camera: first-person (at the face plane, looking forward)
+          this.aiPerceptionCamera.position.copy(headPos).add(rotatedGaze);
+
+          // The headQuat is from HumanoidPhysicsBinder.getHeadTransform() which builds
+          // a proper lookAt matrix from the empirically-computed forward/up vectors.
+          this.aiPerceptionCamera.quaternion.copy(headQuat);
+          this.aiPerceptionCamera.up.set(0, 1, 0);
+
+          const forwardFromQuat = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
+          // Chase cam: follows behind and above the model
+          const chasePos = headPos.clone()
+            .add(new THREE.Vector3(0, 2.0, 0))                       // 2.0m above head
+            .add(forwardFromQuat.clone().negate().multiplyScalar(4)); // 4m behind
+          // Snap to chase position if camera was near origin (never positioned yet),
+          // otherwise lerp smoothly
+          if (isValidVector(chasePos)) {
+            if (this.chaseCam.position.length() < 0.5) {
+              this.chaseCam.position.copy(chasePos);
+            } else {
+              this.chaseCam.position.lerp(chasePos, 0.1);
+            }
+          }
+          this.chaseCam.up.set(0, 1, 0);
+          this.chaseCam.lookAt(headPos.x, headPos.y - 0.5, headPos.z);
+        }
       }
-      this.firstPersonCamera.up.set(0, 1, 0);
-      this.firstPersonCamera.lookAt(headPos.x, headPos.y - 0.5, headPos.z);
     } else if (targetPos) {
       // Fallback for non-humanoids: orbit the perception camera slightly above-behind the object
       this.aiPerceptionCamera.position.set(targetPos.x, targetPos.y + 0.8, targetPos.z + 1.5);
@@ -168,16 +205,20 @@ export class CameraManager {
       // renderer.render() call that follows MUST draw to the screen buffer.
       this.renderer.setRenderTarget(previousTarget);
 
-      // Convert to canvas — flip vertically (OpenGL bottom-up → canvas top-down)
+      // Manually flip pixels vertically (OpenGL bottom-up → canvas top-down)
+      const bytesPerRow = size * 4;
+      const flippedBuffer = new Uint8ClampedArray(size * size * 4);
+      for (let y = 0; y < size; y++) {
+        const srcOffset = y * bytesPerRow;
+        const destOffset = (size - 1 - y) * bytesPerRow;
+        flippedBuffer.set(pixelBuffer.subarray(srcOffset, srcOffset + bytesPerRow), destOffset);
+      }
+
       const canvas = document.createElement('canvas');
       canvas.width = size;
       canvas.height = size;
       const ctx = canvas.getContext('2d')!;
-      const imageData = new ImageData(new Uint8ClampedArray(pixelBuffer), size, size);
-
-      // Flip: translate + scale vertically, then put image data
-      ctx.translate(0, size);
-      ctx.scale(1, -1);
+      const imageData = new ImageData(flippedBuffer, size, size);
       ctx.putImageData(imageData, 0, 0);
 
       // WebP at 0.7 quality — return base64 only, no prefix
@@ -199,16 +240,17 @@ export class CameraManager {
 
   /**
    * Set gaze target as a world-space point the AI wants to look at.
-   * The camera will smoothly pan toward this point.
+   * The direction is re-computed per frame relative to the current head position,
+   * clamped to safe eye-movement angles, so the camera never flies away.
    */
   public setGazeTarget(point: { x: number; y: number; z: number } | null): void {
     if (!point) {
+      this.gazeWorldTarget = null;
       this.targetGazeOffset.set(0, 0, 0);
       return;
     }
-    // Convert world point to a local offset relative to current head position
-    // This is approximate — the actual offset depends on head orientation each frame
-    this.targetGazeOffset.set(point.x, point.y, point.z);
+    // Store the world target — update() converts it to a bounded yaw/pitch each frame
+    this.gazeWorldTarget = new THREE.Vector3(point.x, point.y, point.z);
   }
 
   /**
@@ -239,6 +281,7 @@ export class CameraManager {
   public setMode(mode: CameraMode): void {
     this.mode = mode;
     this.controls.enabled = mode === 'third_person';
+    this.transformControls.camera = this.getMainCamera();
     Logger.info(`CameraManager: Switched to ${mode}`);
   }
 
@@ -246,8 +289,8 @@ export class CameraManager {
     const aspect = width / height;
     this.thirdPersonCamera.aspect = aspect;
     this.thirdPersonCamera.updateProjectionMatrix();
-    this.firstPersonCamera.aspect = aspect;
-    this.firstPersonCamera.updateProjectionMatrix();
+    this.chaseCam.aspect = aspect;
+    this.chaseCam.updateProjectionMatrix();
   }
 
   public attachTransform(object: THREE.Object3D | null): void {
@@ -265,10 +308,17 @@ export class CameraManager {
 
   public getMainCamera(): THREE.PerspectiveCamera {
     switch (this.mode) {
+      // 'first_person' = the AI's true eye view (aiPerceptionCamera, locked to head bone)
       case 'first_person': return this.aiPerceptionCamera;
-      case 'model_input': return this.firstPersonCamera;
+      // 'model_input' = the chase/follow camera — behind and above the model
+      case 'model_input': return this.chaseCam;
       default: return this.thirdPersonCamera;
     }
+  }
+
+  /** Returns the chase/follow camera (behind + above model). For debugging or a dedicated 2nd-person viewport. */
+  public getChaseCam(): THREE.PerspectiveCamera {
+    return this.chaseCam;
   }
 
   public getHeadCamera(): THREE.PerspectiveCamera {
@@ -277,8 +327,8 @@ export class CameraManager {
 
   public getCameraData(): Array<{ label: string; position: THREE.Vector3; quaternion: THREE.Quaternion; color: number }> {
     return [
-      { label: '1ST', position: this.aiPerceptionCamera.position, quaternion: this.aiPerceptionCamera.quaternion, color: 0xff4444 },
-      { label: '2ND', position: this.firstPersonCamera.position, quaternion: this.firstPersonCamera.quaternion, color: 0x44aaff },
+      { label: 'EYE', position: this.aiPerceptionCamera.position, quaternion: this.aiPerceptionCamera.quaternion, color: 0xff4444 },
+      { label: 'CHASE', position: this.chaseCam.position, quaternion: this.chaseCam.quaternion, color: 0x44aaff },
       { label: '3RD', position: this.thirdPersonCamera.position, quaternion: this.thirdPersonCamera.quaternion, color: 0x44ff88 },
     ];
   }

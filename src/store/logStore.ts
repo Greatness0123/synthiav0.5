@@ -19,7 +19,7 @@ interface LogState {
 
 let _nextId = 0;
 
-export const useLogStore = create<LogState>((set, get) => ({
+export const useLogStore = create<LogState>((set) => ({
   entries: [],
   maxEntries: 200,
 
