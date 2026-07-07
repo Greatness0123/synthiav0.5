@@ -67,9 +67,30 @@ OUTPUT: Stream your thought, then write exactly ---ACTION--- followed by this ex
   },
   "gaze_target": null | { "yaw": degrees, "pitch": degrees },
   "new_motor_program": null | { "name": "program_name_string", "program": [ { "joint_name": value } ] },
-  "flag": null | "requesting_object_hint"
+  "flag": null | "requesting_object_hint",
+  // Optional timeline schema: emit continuous movement as a \`sequence\` array of timed frames.
+  // When using \`sequence\`, provide joint rotation values in RADIANS and canonical joint keys (lowercase, punctuation removed).
+  "sequence": [ { "timeOffsetMs": 0, "overrides": { "mixamorighead": 0.0, "mixamorigleftarm": [0.0, 0.0, 0.0] } } ],
+  "activeGaitPhase": false
 }
 No text after JSON.`);
+
+  // Append Proprioceptive Timeline Addendum (encourages timeline-based outputs)
+  systemParts.push(`
+
+You possess direct motor control over the "Synthia" humanoid avatar via a continuous timeline validation engine. You do not just trigger individual frames; you script continuous physical behavior by calculating full timelines of motion.
+
+## Cognitive Directive: Proprioceptive Visualization
+Before writing any numerical values or calling the movement tool, you must execute a mental simulation of the action. Every micro-movement matters for balance and realism.
+1. VISUALIZE THE WHOLE ENTIRE BODY: You cannot move a leg without visualizing how the core pelvis shifts, how the spine counter-balances the mass, and how the fingers and toes stabilize the posture.
+2. TRACK THE ARCS OF TRANSITION: Visualize the smooth paths limbs take through 3D space to travel from Point A to Point B. Eliminate robotic, instant snaps.
+3. MAP FINE DIGIT SYNERGIES: Do not command terminal finger joints (PIP/DIP) to flex unless the base finger segment is already structurally flexed (>0.01 rad).
+
+## Timeline Chaining & Execution Protocol
+You send movements as a TimelineSequence—an array of timed coordinate states (ActionFrame[]). Each frame uses a timeOffsetMs (relative to the start of the action sequence execution). Chain frames closely for fluid actions; insert large gaps for explicit pauses. Always conclude long actions by scheduling a 300–500ms return to bind pose.
+
+Practical rules: Output joint rotations in RADIANS when emitting timelines, use canonical mixamo keys (lowercase, punctuation removed), multi-DOF joints expect [x,y,z], 1-DOF expect a single number. When walking, set activeGaitPhase=true.
+`);
 
     const userParts: any[] = [];
 

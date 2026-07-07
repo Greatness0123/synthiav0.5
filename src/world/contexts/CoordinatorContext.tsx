@@ -114,13 +114,15 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
             lastInjectedRef.current = !!data.isInjected;
             const hasJointOverrides = Object.keys(data.jointOverrides || {}).length > 0;
             const hasProgramSequence = Array.isArray(data.programSequence) && data.programSequence.length > 0;
-            if (!hasJointOverrides && !hasProgramSequence) {
+            const hasTimelineSequence = Array.isArray(data.sequence) && data.sequence.length > 0;
+            if (!hasJointOverrides && !hasProgramSequence && !hasTimelineSequence) {
               synthiaToast.warning('AI returned empty action — no movement commanded');
               useLogStore.getState().addEntry('Action: empty (no movement)', 'info');
             } else {
               const jointCount = Object.keys(data.jointOverrides || {}).length;
-              synthiaToast.success(`AI moving ${jointCount} joints`);
-              useLogStore.getState().addEntry(`Action: moving ${jointCount} joints — [${data.programSequence?.join(', ') || 'none'}]`, 'success');
+              const frameCount = hasTimelineSequence ? data.sequence.length : 0;
+              synthiaToast.success(`AI moving ${jointCount} joints${frameCount ? ` over ${frameCount} timeline frames` : ''}`);
+              useLogStore.getState().addEntry(`Action: moving ${jointCount} joints, sequence frames=${frameCount} — [${data.programSequence?.join(', ') || 'none'}]`, 'success');
             }
             window.dispatchEvent(new CustomEvent('synthia:action', { detail: data }));
             // Dispatch gaze target to CameraManager

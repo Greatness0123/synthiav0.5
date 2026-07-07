@@ -1,0 +1,72 @@
+import { JointLimit } from '../types/joint';
+
+// Radian constants provided directly per specification
+export const SYNTHIA_RIG_CONSTRAINTS: Record<string, JointLimit> = (() => {
+  const map: Record<string, JointLimit> = {};
+
+  // ZONE 1: SPINE, NECK, TORSO
+  map['mixamorighips'] = { dof: 6, x: [-Infinity, Infinity], y: [-Infinity, Infinity], z: [-Infinity, Infinity] };
+  map['mixamorigspine'] = { dof: 3, x: [-0.261, 0.261], y: [-0.261, 0.261], z: [-0.261, 0.261], allowance: { locomotionCap: 1.0 } };
+  map['mixamorigspine1'] = { dof: 3, x: [-0.261, 0.261], y: [-0.261, 0.261], z: [-0.261, 0.261] };
+  map['mixamorigspine2'] = { dof: 3, x: [-0.261, 0.261], y: [-0.261, 0.261], z: [-0.261, 0.261] };
+  map['mixamorigneck'] = { dof: 3, x: [-1.047, 1.047], y: [-1.047, 1.047], z: [-1.047, 1.047], allowance: { requiresCervicalCoupling: true } };
+  map['mixamorighead'] = { dof: 3, x: [-0.785, 0.785], y: [-0.785, 0.785], z: [-0.785, 0.785] };
+
+  // ZONE 2: ARMS AND SHOULDERS
+  map['mixamorigleftshoulder'] = { dof: 3, x: [-0.261, 0.261], y: [-0.261, 0.261], z: [-0.261, 0.261] };
+  map['mixamorigrightshoulder'] = { dof: 3, x: [-0.261, 0.261], y: [-0.261, 0.261], z: [-0.261, 0.261] };
+  map['mixamorigleftarm'] = { dof: 3, x: [-3.141, 3.141], y: [-3.141, 3.141], z: [-3.141, 3.141], allowance: { scapulohumeralRatio: 2.0 } };
+  map['mixamorigrightarm'] = { dof: 3, x: [-3.141, 3.141], y: [-3.141, 3.141], z: [-3.141, 3.141], allowance: { scapulohumeralRatio: 2.0 } };
+  map['mixamorigleftforearm'] = { dof: 1, x: [-2.531, 0.0], y: [0.0, 0.0], z: [0.0, 0.0] };
+  map['mixamorigrightforearm'] = { dof: 1, x: [-2.531, 0.0], y: [0.0, 0.0], z: [0.0, 0.0] };
+
+  // ZONE 3: WRISTS AND DIGITS
+  map['mixamoriglefthand'] = { dof: 2, x: [-1.396, 1.396], y: [0.0, 0.0], z: [-0.349, 0.349], allowance: { dartThrowingOblique: true } };
+  map['mixamorigrighthand'] = { dof: 2, x: [-1.396, 1.396], y: [0.0, 0.0], z: [-0.349, 0.349], allowance: { dartThrowingOblique: true } };
+
+  // Fingers & Thumbs base pattern
+  const fingers = ['index', 'middle', 'ring', 'pinky'];
+  const sides = ['left', 'right'];
+  for (const side of sides) {
+    for (const finger of fingers) {
+      for (let seg = 1; seg <= 3; seg++) {
+        const name = `mixamorig${side}${finger}${seg}`;
+        const isTerminalSynergy = seg === 2 || seg === 3;
+        map[name] = {
+          dof: 1,
+          x: [-1.745, 0.0],
+          y: [0.0, 0.0],
+          z: [0.0, 0.0],
+          allowance: isTerminalSynergy ? { tendonSynergyLink: true } : undefined,
+        } as JointLimit;
+      }
+    }
+
+    // Thumb segments
+    for (let seg = 1; seg <= 3; seg++) {
+      const name = `mixamorig${side}thumb${seg}`;
+      const isTerminalSynergy = seg === 2 || seg === 3;
+      map[name] = {
+        dof: 1,
+        x: [-1.745, 0.0],
+        y: [0.0, 0.0],
+        z: [0.0, 0.0],
+        allowance: isTerminalSynergy ? { tendonSynergyLink: true } : undefined,
+      } as JointLimit;
+    }
+  }
+
+  // ZONE 4: LEGS AND LOWER EXTREMITIES
+  map['mixamorigleftupleg'] = { dof: 3, x: [-2.094, 2.094], y: [-2.094, 2.094], z: [-2.094, 2.094], allowance: { locomotionCap: 0.78 } };
+  map['mixamorigrightupleg'] = { dof: 3, x: [-2.094, 2.094], y: [-2.094, 2.094], z: [-2.094, 2.094], allowance: { locomotionCap: 0.78 } };
+  map['mixamorigleftleg'] = { dof: 1, x: [-2.618, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], allowance: { locomotionCap: 0.80 } };
+  map['mixamorigrightleg'] = { dof: 1, x: [-2.618, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], allowance: { locomotionCap: 0.80 } };
+  map['mixamorigleftfoot'] = { dof: 2, x: [-0.785, 0.785], y: [0.0, 0.0], z: [-0.785, 0.785] };
+  map['mixamorigrightfoot'] = { dof: 2, x: [-0.785, 0.785], y: [0.0, 0.0], z: [-0.785, 0.785] };
+  map['mixamoriglefttoebase'] = { dof: 1, x: [-1.745, 0.0], y: [0.0, 0.0], z: [0.0, 0.0] };
+  map['mixamorigrighttoebase'] = { dof: 1, x: [-1.745, 0.0], y: [0.0, 0.0], z: [0.0, 0.0] };
+
+  return map;
+})();
+
+export default SYNTHIA_RIG_CONSTRAINTS;

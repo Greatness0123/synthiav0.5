@@ -14,6 +14,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsEngine } from './PhysicsEngine';
+import type { TimelineSequence, ValidateResult } from '../../types/joint';
+import { clampAngle, isScalarPayload, normalizeBoneKey } from '../../types/joint';
+import SYNTHIA_RIG_CONSTRAINTS from '../../constants/rigConstraints';
 import { logger as Logger } from '../../utils/logger';
 import { synthiaToast } from '../../components/ui/Toast';
 import { RAGDOLL_GROUP, ENVIRONMENT_GROUP, getCollisionMask } from '../../constants/physics';
@@ -81,9 +84,165 @@ export class HumanoidPhysicsBinder {
   // The Y offset from capsule center to model root
   private capsuleCenterY: number = 0;
 
+  // Timeline execution queue (sanitized frames ready for sequential execution)
+  private timelineQueue: TimelineSequence = [];
+  // When a timeline is queued, this records the wall-clock start time (ms) for playback.
+  private timelineSequenceStart: number | null = null;
+
   constructor(physicsEngine: PhysicsEngine, scene: THREE.Scene) {
     this.physicsEngine = physicsEngine;
     this.scene = scene;
+  }
+
+  /**
+   * Validate a full timeline sequence of ActionFrames and queue sanitized frames for execution.
+   * Does not perform position/visual smoothing — only clamps/injects rotational targets.
+   */
+  public validateAndApplyTimeline(targetSkeleton: THREE.Skeleton, sequence: TimelineSequence, options?: { activeGaitPhase?: boolean }): ValidateResult {
+    const rejections: string[] = [];
+    const clampingNotes: string[] = [];
+    const injections: string[] = [];
+
+    // Sort sequence by timeOffsetMs ascending
+    const frames = (sequence || []).slice().sort((a, b) => a.timeOffsetMs - b.timeOffsetMs);
+    const appliedTimeline: TimelineSequence = [];
+
+    for (const frame of frames) {
+      const sanitizedOverrides: Record<string, number | [number, number, number]> = {};
+
+      for (const [rawKey, rawVal] of Object.entries(frame.overrides || {})) {
+        const key = normalizeBoneKey(rawKey);
+
+        // Existence check: accept either exact bone names or normalized names
+        let bone = targetSkeleton.getBoneByName ? targetSkeleton.getBoneByName(key) : null;
+        if (!bone) {
+          bone = targetSkeleton.bones?.find((b) => normalizeBoneKey(b.name) === key) || null;
+        }
+        if (!bone) {
+          rejections.push(`unknown_bone:${rawKey}`);
+          continue;
+        }
+
+        const constraint = SYNTHIA_RIG_CONSTRAINTS[key];
+        if (!constraint) {
+          rejections.push(`unknown_constraint:${key}`);
+          continue;
+        }
+
+        // Apply locomotion cap if active and present
+        const cap = options?.activeGaitPhase && constraint.allowance?.locomotionCap ? constraint.allowance.locomotionCap : undefined;
+
+        // Normalize incoming payload
+        let xVal = 0, yVal = 0, zVal = 0;
+        if (isScalarPayload(rawVal)) {
+          xVal = typeof rawVal === 'number' ? rawVal : rawVal[0];
+        } else if (Array.isArray(rawVal) && rawVal.length === 3) {
+          xVal = rawVal[0]; yVal = rawVal[1]; zVal = rawVal[2];
+        } else {
+          rejections.push(`invalid_payload:${key}`);
+          continue;
+        }
+
+        // If gait cap applies, scale limits symmetrically about zero
+        const clampX = (v: number) => {
+          let min = constraint.x[0];
+          let max = constraint.x[1];
+          if (typeof cap === 'number') {
+            min = min * cap;
+            max = max * cap;
+          }
+          // Hard reject positive extension when joint max === 0.0
+          if (constraint.dof === 1 && constraint.x[1] === 0.0 && v > 0) {
+            clampingNotes.push(`${key}:positive_x_clamped_to_0`);
+            return 0.0;
+          }
+          const res = clampAngle(v, min, max);
+          if (res !== v) clampingNotes.push(`${key}:x_clamped:${v}->${res}`);
+          return res;
+        };
+
+        const clampY = (v: number) => {
+          let min = constraint.y[0];
+          let max = constraint.y[1];
+          if (typeof cap === 'number') { min = min * cap; max = max * cap; }
+          const res = clampAngle(v, min, max);
+          if (res !== v) clampingNotes.push(`${key}:y_clamped:${v}->${res}`);
+          return res;
+        };
+
+        const clampZ = (v: number) => {
+          let min = constraint.z[0];
+          let max = constraint.z[1];
+          if (typeof cap === 'number') { min = min * cap; max = max * cap; }
+          const res = clampAngle(v, min, max);
+          if (res !== v) clampingNotes.push(`${key}:z_clamped:${v}->${res}`);
+          return res;
+        };
+
+        if (constraint.dof === 1) {
+          const xClamped = clampX(xVal);
+          sanitizedOverrides[key] = xClamped;
+
+          // Tendon synergy check for finger terminal segments: if this key has tendonSynergyLink and is segment 2/3, ensure base is flexed
+          if (constraint.allowance?.tendonSynergyLink) {
+            // derive base (segment1) name
+            const baseKey = key.replace(/(\d)$/, '1');
+            const baseTarget = this.currentTargets.get(baseKey) as any;
+            const baseAngle = typeof baseTarget === 'number' ? baseTarget : (baseTarget && baseTarget.x) || 0;
+            if (Math.abs(baseAngle) <= 0.01) {
+              rejections.push(`tendon_synergy_violation:${key}`);
+              continue;
+            }
+          }
+        } else {
+          // multi-DOF: clamp per-axis; if scalar provided, treat as X only
+          const xC = clampX(xVal);
+          const yC = clampY(yVal);
+          const zC = clampZ(zVal);
+          sanitizedOverrides[key] = [xC, yC, zC];
+        }
+
+        // Scapulohumeral rhythm injection
+        if (constraint.allowance?.scapulohumeralRatio) {
+          // If this joint is an upper arm and z exceeds 0.523, inject shoulder adjustment
+          const armZ = zVal;
+          if (Math.abs(armZ) > 0.523) {
+            const shoulderKey = key.includes('left') ? 'mixamorigleftshoulder' : 'mixamorigrightshoulder';
+            const delta = Math.max(-0.2618, Math.min(0.2618, (armZ - Math.sign(armZ) * 0.523) / 2.0));
+            // Merge with any existing override for shoulder
+            const existing = sanitizedOverrides[shoulderKey];
+            if (existing === undefined) {
+              sanitizedOverrides[shoulderKey] = [0, 0, delta];
+            } else if (Array.isArray(existing)) {
+              existing[2] = clampZ((existing[2] || 0) + delta);
+              sanitizedOverrides[shoulderKey] = existing;
+            }
+            injections.push(`scapulohumeral_inject:${shoulderKey}:${delta.toFixed(4)}`);
+          }
+        }
+
+        // Cervical coupling for neck
+        if (key === 'mixamorigneck' && constraint.allowance?.requiresCervicalCoupling) {
+          const neckY = yVal;
+          const zInject = -0.15 * neckY;
+          const existing = sanitizedOverrides['mixamorigneck'];
+          if (!existing) {
+            sanitizedOverrides['mixamorigneck'] = [xVal, clampY(neckY), clampZ(zInject)];
+          } else if (Array.isArray(existing)) {
+            existing[2] = clampZ((existing[2] || 0) + zInject);
+            sanitizedOverrides['mixamorigneck'] = existing;
+          }
+          injections.push(`cervical_counter_tilt:mixamorigneck:${zInject.toFixed(4)}`);
+        }
+      }
+
+      appliedTimeline.push({ timeOffsetMs: frame.timeOffsetMs, overrides: sanitizedOverrides });
+    }
+
+    // Persist the sanitized timeline for later execution by the binder's frame loop
+    this.timelineQueue = appliedTimeline;
+
+    return { appliedTimeline, rejections, clampingNotes, injections };
   }
 
   /**
@@ -714,6 +873,54 @@ export class HumanoidPhysicsBinder {
     // getHeadTransform() → camera update) must see the post-physics coordinates,
     // not the pre-K-GRF stale matrices.
     this.modelRoot.updateMatrixWorld(true);
+
+    // ── Timeline Stepper: execute queued frames when their timeOffsetMs elapses
+    // If a new timeline has been set (timelineQueue non-empty), ensure we have
+    // a playback origin timestamp. Use high-resolution `performance.now()` when
+    // available in the browser environment; fall back to Date.now().
+    try {
+      if (this.timelineQueue.length > 0) {
+        if (this.timelineSequenceStart === null) {
+          // Start playback now
+          this.timelineSequenceStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        }
+
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        const elapsed = now - (this.timelineSequenceStart as number);
+
+        // Partition queue into ready frames and remaining frames
+        const ready: TimelineSequence = [];
+        const remaining: TimelineSequence = [];
+
+        for (const frame of this.timelineQueue) {
+          if ((frame.timeOffsetMs || 0) <= elapsed) ready.push(frame);
+          else remaining.push(frame);
+        }
+
+        // Apply ready frames in ascending time order
+        if (ready.length > 0) {
+          ready.sort((a, b) => a.timeOffsetMs - b.timeOffsetMs);
+          for (const frame of ready) {
+            try {
+              // Apply sanitized overrides as motor targets. This uses setMotorTargets()
+              // which stores `currentTargets` and will be consumed by updateMotorTargets()
+              this.setMotorTargets(frame.overrides as any);
+            } catch (err) {
+              Logger.warn('HumanoidPhysicsBinder: Failed to apply timeline frame', err);
+            }
+          }
+        }
+
+        // Replace queue with remaining frames; if none left, clear start timestamp
+        this.timelineQueue = remaining;
+        if (this.timelineQueue.length === 0) this.timelineSequenceStart = null;
+      }
+    } catch (err) {
+      // Defensive: never let timeline stepping crash the render loop
+      Logger.warn('HumanoidPhysicsBinder.timelineStepper: unexpected error', err);
+      this.timelineSequenceStart = null;
+      this.timelineQueue = [];
+    }
   }
 
   private applyKinematicGroundReactionForces(): void {

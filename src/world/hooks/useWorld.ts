@@ -497,19 +497,54 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
 
   useEffect(() => {
     const handleAction = (e: any) => {
-      const { jointOverrides, programSequence } = e.detail;
-      Logger.info(`[ACTION_PIPELINE] useWorld handling action: jointOverrides=${Object.keys(jointOverrides || {}).length} keys, programSequence=${JSON.stringify(programSequence || [])}`);
+      const { jointOverrides, programSequence, sequence, activeGaitPhase } = e.detail;
+      Logger.info(`[ACTION_PIPELINE] useWorld handling action: jointOverrides=${Object.keys(jointOverrides || {}).length} keys, sequence=${Array.isArray(sequence) ? sequence.length : 0}, programSequence=${JSON.stringify(programSequence || [])}`);
       if (worldStore.bodyType === 'humanoid' && humanoidPhysicsBinderRef.current) {
-        const result = humanoidPhysicsBinderRef.current.setMotorTargets(jointOverrides || {});
-        if (result.rejected.length > 0) {
-          sendMessage('action_feedback', {
-            agentId: 'agent_a',
-            rejected: result.rejected,
-            applied: result.applied,
-          });
-        }
-        if (programSequence && Array.isArray(programSequence) && programSequence.length > 0) {
-          humanoidPhysicsBinderRef.current.executeProgramSequence(programSequence);
+        try {
+          const binder: any = humanoidPhysicsBinderRef.current;
+          const skeleton = binder['skeleton'];
+
+          if (Array.isArray(sequence) && sequence.length > 0) {
+            // Use full timeline provided by coordinator
+            const validation = binder.validateAndApplyTimeline(skeleton, sequence, { activeGaitPhase: !!activeGaitPhase });
+
+            // Apply immediate frames (timeOffsetMs === 0)
+            for (const f of validation.appliedTimeline) {
+              if (f.timeOffsetMs === 0) {
+                binder.setMotorTargets(f.overrides as any);
+              }
+            }
+
+            if (validation.rejections.length > 0 || validation.clampingNotes.length > 0 || validation.injections.length > 0) {
+              sendMessage('action_feedback', {
+                agentId: 'agent_a',
+                rejections: validation.rejections,
+                clamping: validation.clampingNotes,
+                injections: validation.injections,
+              });
+            }
+          } else {
+            // Fallback: single-frame jointOverrides
+            const seq = [{ timeOffsetMs: 0, overrides: jointOverrides || {} }];
+            const validation = binder.validateAndApplyTimeline(skeleton, seq, { activeGaitPhase: false });
+            for (const f of validation.appliedTimeline) {
+              if (f.timeOffsetMs === 0) binder.setMotorTargets(f.overrides as any);
+            }
+            if (validation.rejections.length > 0 || validation.clampingNotes.length > 0 || validation.injections.length > 0) {
+              sendMessage('action_feedback', {
+                agentId: 'agent_a',
+                rejections: validation.rejections,
+                clamping: validation.clampingNotes,
+                injections: validation.injections,
+              });
+            }
+          }
+
+          if (programSequence && Array.isArray(programSequence) && programSequence.length > 0) {
+            humanoidPhysicsBinderRef.current.executeProgramSequence(programSequence);
+          }
+        } catch (err) {
+          Logger.warn('Action validation failed', err);
         }
       }
     };

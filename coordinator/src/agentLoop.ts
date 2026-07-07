@@ -227,11 +227,14 @@ export class AgentLoop {
       }
 
     if (actionData) {
+      // Forward full timeline if provided by the model, otherwise fallback to single-frame joint_overrides
       this.config.sendToFrontend({
         type: 'action',
         data: {
-          programSequence: actionData.actions.program_sequence,
-          jointOverrides: actionData.actions.joint_overrides,
+          programSequence: actionData.actions?.program_sequence || [],
+          jointOverrides: actionData.actions?.joint_overrides || {},
+          sequence: actionData.sequence || null,
+          activeGaitPhase: typeof actionData.activeGaitPhase === 'boolean' ? actionData.activeGaitPhase : false,
           gazeTarget: actionData.gaze_target || null,
           isInjected: !!this.lastWorldState.injected_thought,
           agentId: this.config.agentId
@@ -386,60 +389,80 @@ private async finalizeCycle(outcome: any, cycleId: string) {
         data.actions.program_sequence = [data.actions.program_name].filter(Boolean);
       }
 
-      // Validation
-      if (!data.actions || !Array.isArray(data.actions.program_sequence)) {
+      // Support sequence outputs nested inside actions.sequence
+      if (!data.sequence && data.actions && typeof data.actions === 'object' && Array.isArray(data.actions.sequence)) {
+        data.sequence = data.actions.sequence;
+      }
+
+      // Validation and fallback handling
+      if (!data.actions || typeof data.actions !== 'object') {
+        data.actions = { program_sequence: [], joint_overrides: {} };
+      }
+      if (!Array.isArray(data.actions.program_sequence)) {
+        data.actions.program_sequence = [];
+      }
+      if (!data.actions.joint_overrides || typeof data.actions.joint_overrides !== 'object') {
+        data.actions.joint_overrides = {};
+      }
+      const hasLegacyAction = data.actions.program_sequence.length > 0 || Object.keys(data.actions.joint_overrides).length > 0;
+      if (!hasLegacyAction && !Array.isArray(data.sequence)) {
         return null;
       }
 
-      // Normalise & convert joint_overrides
-      // The LLM is now instructed to output plain DEGREES.
-      // We convert to radians here and enforce anatomical limits.
+      // Normalise & convert joint_overrides OR timeline sequence
+      // The LLM may output either the legacy single-frame joint_overrides OR the new timeline schema with `sequence`.
       const DEG_TO_RAD = Math.PI / 180;
-      if (data.actions.joint_overrides) {
+
+      const normalizeRaw = (rawAction: any) => {
+        if (typeof rawAction === 'number') {
+          let value = rawAction;
+          if (Math.abs(value) > Math.PI + 0.1) value *= DEG_TO_RAD;
+          return Math.max(-Math.PI, Math.min(Math.PI, value));
+        }
+
+        if (Array.isArray(rawAction) && rawAction.length === 3) {
+          const x = Number(rawAction[0]) || 0;
+          const y = Number(rawAction[1]) || 0;
+          const z = Number(rawAction[2]) || 0;
+          const converted = [x, y, z].map((v) => {
+            const n = Number(v) || 0;
+            return Math.abs(n) > Math.PI + 0.1 ? Math.max(-Math.PI, Math.min(Math.PI, n * DEG_TO_RAD)) : Math.max(-Math.PI, Math.min(Math.PI, n));
+          }) as [number, number, number];
+          return converted;
+        }
+
+        if (typeof rawAction === 'object' && rawAction !== null) {
+          if (typeof rawAction.scalar === 'number') {
+            let scalar = rawAction.scalar;
+            if (Math.abs(scalar) > Math.PI + 0.1) scalar *= DEG_TO_RAD;
+            return Math.max(-Math.PI, Math.min(Math.PI, scalar));
+          }
+          const x = Number(rawAction.x ?? rawAction.pitch ?? 0) || 0;
+          const y = Number(rawAction.y ?? rawAction.yaw ?? 0) || 0;
+          const z = Number(rawAction.z ?? rawAction.roll ?? 0) || 0;
+          const converted = [x, y, z].map((v) => {
+            const n = Number(v) || 0;
+            return Math.abs(n) > Math.PI + 0.1 ? Math.max(-Math.PI, Math.min(Math.PI, n * DEG_TO_RAD)) : Math.max(-Math.PI, Math.min(Math.PI, n));
+          }) as [number, number, number];
+          return converted;
+        }
+
+        return rawAction;
+      };
+
+      if (data.sequence && Array.isArray(data.sequence)) {
+        // Normalize every frame's overrides into radians-friendly payloads
+        for (const frame of data.sequence) {
+          if (!frame.overrides || typeof frame.overrides !== 'object') continue;
+          for (const joint in frame.overrides) {
+            frame.overrides[joint] = normalizeRaw(frame.overrides[joint]);
+          }
+        }
+      }
+
+      if (data.actions && data.actions.joint_overrides) {
         for (const joint in data.actions.joint_overrides) {
-          let rawAction = data.actions.joint_overrides[joint];
-          let parsed: any = null;
-
-          if (Array.isArray(rawAction) && rawAction.length === 4) {
-            const x = Number(rawAction[0]) || 0;
-            const y = Number(rawAction[1]) || 0;
-            const z = Number(rawAction[2]) || 0;
-            const mag = Math.sqrt(x*x + y*y + z*z);
-            const angleRad = 2 * Math.asin(Math.min(1, mag));
-            const maxAxis = Math.abs(x) > Math.abs(y) ? (Math.abs(x) > Math.abs(z) ? x : z) : (Math.abs(y) > Math.abs(z) ? y : z);
-            const sign = maxAxis < 0 ? -1 : 1;
-            parsed = { scalar: angleRad * sign, isScalar: true };
-          } else if (Array.isArray(rawAction) && rawAction.length === 3) {
-            const x = Number(rawAction[0]) || 0;
-            const y = Number(rawAction[1]) || 0;
-            const z = Number(rawAction[2]) || 0;
-            const maxDeg = [x, y, z].reduce((a, b) => Math.abs(a) > Math.abs(b) ? a : b, 0);
-            parsed = { scalar: maxDeg, isScalar: true };
-          } else if (typeof rawAction === 'object' && rawAction !== null) {
-            const x = rawAction.x ?? rawAction.pitch ?? 0;
-            const y = rawAction.y ?? rawAction.yaw ?? 0;
-            const z = rawAction.z ?? rawAction.roll ?? 0;
-            parsed = { x: Number(x), y: Number(y), z: Number(z), isQuaternion: false };
-          } else if (typeof rawAction === 'number') {
-            // Keep scalar format so physics engine can auto-select best axis (X or Z)
-            parsed = { scalar: rawAction, isScalar: true };
-          } else {
-            parsed = { scalar: 0, isScalar: true };
-          }
-
-          // Convert degrees to radians if necessary
-          if (parsed.isScalar) {
-            let val = parsed.scalar;
-            if (Math.abs(val) > Math.PI + 0.1) val *= DEG_TO_RAD;
-            parsed.scalar = Math.max(-Math.PI, Math.min(Math.PI, val));
-          } else if (!parsed.isQuaternion) {
-            ['x', 'y', 'z'].forEach(axis => {
-              if (Math.abs(parsed[axis]) > Math.PI + 0.1) parsed[axis] *= DEG_TO_RAD;
-              parsed[axis] = Math.max(-Math.PI, Math.min(Math.PI, parsed[axis]));
-            });
-          }
-
-          data.actions.joint_overrides[joint] = parsed;
+          data.actions.joint_overrides[joint] = normalizeRaw(data.actions.joint_overrides[joint]);
         }
       }
 
