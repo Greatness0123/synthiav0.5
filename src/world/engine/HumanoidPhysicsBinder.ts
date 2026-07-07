@@ -63,6 +63,14 @@ export class HumanoidPhysicsBinder {
   private jointLimits: Map<string, { min: number; max: number }> = new Map();
   private lerpSpeed: number = 0.12; // 12% of remaining distance per frame at 60fps
 
+  // ── Dynamic Raycast Grounding State ─────────────────────────────────────
+  private lastAiCommandTime: number = Date.now();  // Timestamp of last explicit AI motor interaction
+  private airborneTimer: number = 0;               // Accumulated continuous time spent in an airborne state
+  private groundingMagnetStrength: number = 0.0;   // Exponential scalar (0.0 to 1.0) for velocity/torque updates
+  private targetSpawnGrounded: boolean = false;    // Initialization latch to enforce a flush landing on spawn
+  private groundSurfaceY: number = 0.0;            // Dynamically updated authoritative ground baseline for the frame
+  // ────────────────────────────────────────────────────────────────────────
+
   // Cached model dimensions for capsule sizing
   private hipToFootDistance: number = 0.95;
   private modelHeight: number = 1.8;  // full model height (head to foot)
@@ -70,7 +78,9 @@ export class HumanoidPhysicsBinder {
 
   // Kinematic grounding state — updated every frame in syncVisuals()
   private _isGrounded: boolean = true;
-  private readonly GROUND_Y: number = 0.0;        // floor plane altitude
+  // GROUND_Y is now replaced by dynamic groundSurfaceY from raycast.
+  // The constant is kept commented for reference: old static floor = 0.0
+  // private readonly GROUND_Y: number = 0.0;
   private readonly GROUND_SNAP_THRESHOLD: number = 0.12; // metres above floor = still "grounded"
 
   // Camera orientation vectors (bind pose)
@@ -98,7 +108,12 @@ export class HumanoidPhysicsBinder {
    * Validate a full timeline sequence of ActionFrames and queue sanitized frames for execution.
    * Does not perform position/visual smoothing — only clamps/injects rotational targets.
    */
-  public validateAndApplyTimeline(targetSkeleton: THREE.Skeleton, sequence: TimelineSequence, options?: { activeGaitPhase?: boolean }): ValidateResult {
+   public validateAndApplyTimeline(targetSkeleton: THREE.Skeleton, sequence: TimelineSequence, options?: { activeGaitPhase?: boolean }): ValidateResult {
+    // ── AI Activity Interception: reset weariness on explicit AI command ──
+    this.lastAiCommandTime = Date.now();
+    this.airborneTimer = 0;
+    this.groundingMagnetStrength = 0.0;
+    // ────────────────────────────────────────────────────────────────────
     const rejections: string[] = [];
     const clampingNotes: string[] = [];
     const injections: string[] = [];
@@ -780,12 +795,61 @@ export class HumanoidPhysicsBinder {
 
     const t = this.capsuleBody.translation();
 
-    // ── Grounding detection ───────────────────────────────────────────────────
-    // Capsule bottom = centre Y minus half-height. half-height = capsuleCenterY
-    // (which equals modelHeight/2, i.e. the offset from feet to capsule centre).
+    // ── Dynamic Raycast Surface Detection ──────────────────────────────────
+    // Fire a downward ray from the capsule center, explicitly excluding the
+    // character's own collider. solid: false (hollow shapes) lets the ray
+    // pass through the capsule interior and hit the environment below.
+    const rayOrigin = { x: t.x, y: t.y, z: t.z };
+    const rayDir = { x: 0, y: -1, z: 0 };
+    const maxRayDist = 10.0;
+    const rapierRay = new RAPIER.Ray(rayOrigin, rayDir);
+    const hit = this.physicsEngine.getWorld().castRayAndGetNormal(
+      rapierRay, maxRayDist, false /* solid: false — skip self-intersection */,
+      undefined, undefined,
+      this.capsuleCollider ?? undefined /* filterExcludeCollider — exclude own capsule */
+    );
+
+    if (hit) {
+      // Hit point = origin + direction * timeOfImpact.
+      // Since ray originates at capsule center and shoots downward, TOI
+      // measures distance to the nearest environment surface below.
+      this.groundSurfaceY = rayOrigin.y + rayDir.y * hit.timeOfImpact;
+    } else {
+      // Fallback to the Rapier ground plane (y=0) if no geometry detected.
+      this.groundSurfaceY = 0.0;
+    }
+
+    // ── Spawn Ground Alignment (one-shot) ──────────────────────────────────
+    // On the first frame with a valid raycast result, scan foot bone world
+    // positions and offset the capsule root so feet land flush on groundSurfaceY.
+    if (!this.targetSpawnGrounded && hit) {
+      let lowestFootY = Infinity;
+      for (const [name, info] of this.boneInfoMap) {
+        if (name.includes('foot') || name.includes('toe') || name.includes('toebase')) {
+          const worldPos = new THREE.Vector3();
+          info.bone.getWorldPosition(worldPos);
+          if (worldPos.y < lowestFootY) lowestFootY = worldPos.y;
+        }
+      }
+
+      if (lowestFootY < Infinity) {
+        // Compute delta: how far the lowest foot is above/below groundSurfaceY
+        const delta = this.groundSurfaceY - lowestFootY;
+        if (Math.abs(delta) > 0.001) {
+          // Offset the capsule so the foot rests exactly at groundSurfaceY
+          const newY = t.y + delta;
+          this.capsuleBody.setTranslation({ x: t.x, y: newY, z: t.z }, true);
+          Logger.info(`HumanoidPhysicsBinder: Spawn ground alignment — shifted capsule by ${delta.toFixed(4)}m (lowestFootY=${lowestFootY.toFixed(4)}, groundSurfaceY=${this.groundSurfaceY.toFixed(4)})`);
+        }
+      }
+      this.targetSpawnGrounded = true;
+    }
+    // ────────────────────────────────────────────────────────────────────────
+
+    // ── Grounding detection (dynamic groundSurfaceY) ────────────────────────
     const capsuleBottomY = t.y - this.capsuleCenterY;
-    this._isGrounded = capsuleBottomY <= (this.GROUND_Y + this.GROUND_SNAP_THRESHOLD);
-    // ─────────────────────────────────────────────────────────────────────────
+    this._isGrounded = capsuleBottomY <= (this.groundSurfaceY + this.GROUND_SNAP_THRESHOLD);
+    // ───────────────────────────────────────────────────────────────────────
 
     // 1. Base alignment — smooth small movements to avoid visual teleport flicker
     const feetY = t.y - this.capsuleCenterY;
@@ -796,27 +860,7 @@ export class HumanoidPhysicsBinder {
       (this as any).lastVisualPos = targetPos.clone();
     }
 
-    // const lastPos: THREE.Vector3 = (this as any).lastVisualPos;
-    // const dist = lastPos.distanceTo(targetPos);
-
-    // const POSITION_SNAP_THRESHOLD = 0.20; // >20cm = teleport
-    // const POSITION_LERP = 0.55; // lerp factor for small movements
-
-    // if (dist > POSITION_SNAP_THRESHOLD) {
-    //   // Large jump — snap to avoid visual trailing, but also clear foot history
-    //   Logger.warn(`HumanoidPhysicsBinder.syncVisuals: large visual jump detected (${dist.toFixed(3)}m) — snapping and clearing foot history`);
-    //   this.modelRoot.position.copy(targetPos);
-    //   this.previousFootPositions.clear();
-    // } else {
-    //   // Smooth small shifts to reduce oscillation between frames
-    //   this.modelRoot.position.lerpVectors(lastPos, targetPos, POSITION_LERP);
-    // }
-
-    // // store lastVisualPos after movement
-    // (this as any).lastVisualPos = this.modelRoot.position.clone();
-    // this.modelRoot.updateMatrixWorld(true);
-
-    // 2. Option A: Kinematic Floor Clearance Guard
+    // ── Floor Penetration Guard (dynamic groundSurfaceY) ───────────────────
     let lowestYPoint = Infinity;
 
     // Traverse the visual bone system frame to compute real world-space altitude bounds
@@ -831,9 +875,9 @@ export class HumanoidPhysicsBinder {
       }
     });
 
-    // If any structural bone cuts below the floor plane (Y = 0), apply a small clearance correction.
-    if (lowestYPoint < 0) {
-      const penetrationDepth = Math.abs(lowestYPoint);
+    // If any structural bone cuts below groundSurfaceY, apply a small clearance correction.
+    if (lowestYPoint < this.groundSurfaceY) {
+      const penetrationDepth = Math.abs(lowestYPoint - this.groundSurfaceY);
       const MAX_PENETRATION_CORRECTION = 0.04;
       const correction = Math.min(penetrationDepth, MAX_PENETRATION_CORRECTION);
 
@@ -863,6 +907,77 @@ export class HumanoidPhysicsBinder {
         }
       });
     }
+
+    // ── Exponential Weariness Decay & Continuous Pull Loops ───────────────
+    // Use a frame-scaled deltaTime for accumulation. Assume ~60fps if no
+    // reliable clock is available; the animation loop runs at v-sync rate.
+    const deltaTime = 1 / 60;
+
+    // If the AI issued a command within the last 500ms, suppress weariness
+    // accumulation so intentional actions (crouch, jump, recovery) are not
+    // fought by the magnet system before they have time to resolve.
+    const aiRecentlyActive = (Date.now() - this.lastAiCommandTime) < 500;
+
+    // Check if BOTH foot bones are above the ground surface threshold
+    let bothFeetAirborne = true;
+    let raisedFootCount = 0;
+    let raisedFootDelta = 0;
+
+    for (const name of ['mixamoriglefttoebase', 'mixamorigrighttoebase', 'mixamorigleftfoot', 'mixamorigrightfoot']) {
+      const info = this.boneInfoMap.get(name);
+      if (!info) continue;
+      const worldPos = new THREE.Vector3();
+      info.bone.getWorldPosition(worldPos);
+      const distAboveGround = worldPos.y - this.groundSurfaceY;
+
+      if (distAboveGround <= this.GROUND_SNAP_THRESHOLD) {
+        bothFeetAirborne = false;
+      }
+      if (distAboveGround > this.GROUND_SNAP_THRESHOLD) {
+        raisedFootCount++;
+        raisedFootDelta = Math.max(raisedFootDelta, distAboveGround);
+      }
+    }
+
+    if (bothFeetAirborne && !aiRecentlyActive) {
+      // Increment airborne timer
+      this.airborneTimer += deltaTime;
+
+      // Compute exponential weariness magnet strength
+      this.groundingMagnetStrength = 1.0 - Math.exp(-0.5 * this.airborneTimer);
+
+      // Dead-zone: magnet has zero effect when capsule bottom is within 5cm of ground
+      const distanceToSurface = capsuleBottomY - this.groundSurfaceY;
+      if (distanceToSurface > 0.05 && this.groundingMagnetStrength > 0.01) {
+        // Apply a downward velocity modifier scaled by magnet strength
+        const magnetVelocity = -2.0 * this.groundingMagnetStrength;
+        // Blend with existing velocity to avoid sudden yanking
+        const currentVel = this.capsuleBody.linvel();
+        if (currentVel.y > magnetVelocity) {
+          this.capsuleBody.setLinvel(
+            { x: currentVel.x, y: magnetVelocity, z: currentVel.z },
+            true
+          );
+        }
+      }
+    } else {
+      // One or both feet on ground — reset airborne state
+      this.airborneTimer = 0;
+      this.groundingMagnetStrength = 0.0;
+    }
+
+    // Single-Leg Stance Balance: if only one foot is raised and distance is moderate,
+    // apply a spring correction
+    if (raisedFootCount === 1 && raisedFootDelta > 0 && raisedFootDelta < 0.25) {
+      // This is a subtle limb lift — quick proportional spring to settle the foot.
+      // We adjust via motor target relaxation for the raised leg's hip/knee.
+      // The binder's updateMotorTargets() handles the per-frame lerp, so we
+      // can inject a soft target that pulls the joint back toward bind pose.
+      // This is handled naturally by the PD lerp as long as we don't fight it.
+      // For now, rely on gravity and passive damping — only note the condition.
+    }
+
+    // ───────────────────────────────────────────────────────────────────────
 
     // ── Kinematic Ground Reaction Forces (K-GRF) ─────────────────────────────
     this.applyKinematicGroundReactionForces();
@@ -921,6 +1036,42 @@ export class HumanoidPhysicsBinder {
       this.timelineSequenceStart = null;
       this.timelineQueue = [];
     }
+
+    // ── Visual Hip-Drop Alignment ──────────────────────────────────────────
+    // If the capsule is physically resting on the ground but a static pose
+    // holds the lowest foot bone above the surface, drop the visual model
+    // root Y so that foot anchors to groundSurfaceY. This is a pure visual
+    // correction — the physics capsule is unaffected.
+    {
+      const isCapsuleOnGround = capsuleBottomY <= this.groundSurfaceY + 0.05;
+
+      if (isCapsuleOnGround) {
+        let lowestFootWorldY = Infinity;
+        const footBoneNames = [
+          'mixamoriglefttoebase',
+          'mixamorigrighttoebase',
+          'mixamorigleftfoot',
+          'mixamorigrightfoot',
+        ];
+
+        for (const name of footBoneNames) {
+          const info = this.boneInfoMap.get(name);
+          if (info) {
+            const worldPos = new THREE.Vector3();
+            info.bone.getWorldPosition(worldPos);
+            if (worldPos.y < lowestFootWorldY) {
+              lowestFootWorldY = worldPos.y;
+            }
+          }
+        }
+
+        if (lowestFootWorldY < Infinity && lowestFootWorldY > this.groundSurfaceY) {
+          const floatDelta = lowestFootWorldY - this.groundSurfaceY;
+          this.modelRoot.position.y -= floatDelta;
+        }
+      }
+    }
+    // ───────────────────────────────────────────────────────────────────────
   }
 
   private applyKinematicGroundReactionForces(): void {
@@ -942,8 +1093,8 @@ export class HumanoidPhysicsBinder {
 
       const previousPos = this.previousFootPositions.get(boneName);
       if (previousPos) {
-        // If the toe is touching the ground (Y <= 0.15m)
-        if (currentPos.y <= this.GROUND_Y + 0.15) {
+        // If the toe is touching the ground (Y <= groundSurfaceY + 0.15)
+        if (currentPos.y <= this.groundSurfaceY + 0.15) {
           // Calculate the delta (movement of the foot this frame)
           const delta = new THREE.Vector3().subVectors(currentPos, previousPos);
           const deltaMag = delta.length();
@@ -1013,7 +1164,24 @@ export class HumanoidPhysicsBinder {
    * This is the primary AI control method for locomotion.
    */
   public moveCharacter(velocity: { x: number; y: number; z: number }): void {
+    // ── AI Activity Interception ──
+    this.lastAiCommandTime = Date.now();
+    this.airborneTimer = 0;
+    this.groundingMagnetStrength = 0.0;
+    // ─────────────────────────────
     if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
+
+    // ── Angular Velocity Safety Clamp ───────────────────────────────────
+    // Prevent capsule spin from K-GRF or collision torque accumulation.
+    // 2.0 rad/s (~115°/s) allows natural turning without camera whip.
+    const angVel = this.capsuleBody.angvel();
+    if (Math.abs(angVel.y) > 2.0) {
+      this.capsuleBody.setAngvel(
+        { x: angVel.x, y: Math.sign(angVel.y) * 2.0, z: angVel.z },
+        true
+      );
+    }
+    // ────────────────────────────────────────────────────────────────────
 
     this.capsuleBody.setLinvel({ x: velocity.x, y: velocity.y, z: velocity.z }, true);
   }
@@ -1032,6 +1200,11 @@ export class HumanoidPhysicsBinder {
    * brings the character back down after the ascent arc completes.
    */
   public executeJump(force: number = 6.0): void {
+    // ── AI Activity Interception ──
+    this.lastAiCommandTime = Date.now();
+    this.airborneTimer = 0;
+    this.groundingMagnetStrength = 0.0;
+    // ─────────────────────────────
     if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
     if (!this._isGrounded) {
       Logger.info('HumanoidPhysicsBinder.executeJump: Ignored — not grounded.');
@@ -1570,9 +1743,14 @@ return false;
    * Programs map to capsule impulses/velocity for locomotion.
    */
   public executeProgramSequence(programs: string[]): void {
-  if(this.buildStep !== 'D' || !this.capsuleBody || !this.capsuleBody.isValid()) return;
+    // ── AI Activity Interception ──
+    this.lastAiCommandTime = Date.now();
+    this.airborneTimer = 0;
+    this.groundingMagnetStrength = 0.0;
+    // ─────────────────────────────
+    if(this.buildStep !== 'D' || !this.capsuleBody || !this.capsuleBody.isValid()) return;
 
-  for(const program of programs) {
+    for(const program of programs) {
     const name = program.toLowerCase().replace(/[_\s]/g, '');
 
     if (name.includes('stand') || name.includes('upright') || name.includes('recover') || name.includes('reorient')) {
