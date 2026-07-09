@@ -125,8 +125,6 @@ export const CoordinatorProvider: React.FC<{ children: React.ReactNode }> = ({ c
               useLogStore.getState().addEntry(`Action: moving ${jointCount} joints, sequence frames=${frameCount} — [${data.programSequence?.join(', ') || 'none'}]`, 'success');
             }
             window.dispatchEvent(new CustomEvent('synthia:action', { detail: data }));
-            // Dispatch gaze target to CameraManager
-            window.dispatchEvent(new CustomEvent('synthia:gaze', { detail: { gazeTarget: data.gazeTarget } }));
             break;
 
           case 'thought_token':

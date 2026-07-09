@@ -202,11 +202,16 @@ export class HumanoidPhysicsBinder {
           if (constraint.allowance?.tendonSynergyLink) {
             // derive base (segment1) name
             const baseKey = key.replace(/(\d)$/, '1');
-            const baseTarget = this.currentTargets.get(baseKey) as any;
-            const baseAngle = typeof baseTarget === 'number' ? baseTarget : (baseTarget && baseTarget.x) || 0;
-            if (Math.abs(baseAngle) <= 0.01) {
-              rejections.push(`tendon_synergy_violation:${key}`);
-              continue;
+            // Check if the base segment is ALSO being set in THIS frame — if so, skip synergy check
+            // because all segments arrive together and currentTargets is not yet updated
+            const baseOverrideInFrame = frame.overrides?.[baseKey] !== undefined;
+            if (!baseOverrideInFrame) {
+              const baseTarget = this.currentTargets.get(baseKey) as any;
+              const baseAngle = typeof baseTarget === 'number' ? baseTarget : (baseTarget && baseTarget.x) || 0;
+              if (Math.abs(baseAngle) <= 0.01) {
+                rejections.push(`tendon_synergy_violation:${key}`);
+                continue;
+              }
             }
           }
         } else {
@@ -663,7 +668,11 @@ export class HumanoidPhysicsBinder {
   private isTerminal(bone: THREE.Bone): boolean {
     const name = bone.name.toLowerCase();
 
-    // Skip finger/toe terminals
+    // Preserve finger segment bones (segment 3 fingertips have no children but must be controllable)
+    const fingerPattern = /(thumb|index|middle|ring|pinky)\d$/;
+    if (fingerPattern.test(name)) return false;
+
+    // Skip finger/toe terminals (non-standard naming)
     const fingerToeTerminals = ['thumb4', 'index4', 'middle4', 'ring4', 'pinky4', 'index_tip', 'middle_tip'];
     if (fingerToeTerminals.some(t => name.includes(t))) return true;
 
@@ -1206,6 +1215,17 @@ export class HumanoidPhysicsBinder {
     this.groundingMagnetStrength = 0.0;
     // ─────────────────────────────
     if (!this.capsuleBody || !this.capsuleBody.isValid()) return;
+
+    // ── Angular Velocity Safety Clamp ───────────────────────────────────
+    const angVel = this.capsuleBody.angvel();
+    if (Math.abs(angVel.y) > 2.0) {
+      this.capsuleBody.setAngvel(
+        { x: angVel.x, y: Math.sign(angVel.y) * 2.0, z: angVel.z },
+        true
+      );
+    }
+    // ────────────────────────────────────────────────────────────────────
+
     if (!this._isGrounded) {
       Logger.info('HumanoidPhysicsBinder.executeJump: Ignored — not grounded.');
       return;
@@ -1308,10 +1328,12 @@ return state;
   const up = this.upVector.clone().applyQuaternion(headQuat).normalize();
 
   // ─── DEPTH TUNING ──────────────────────────────────────────────────────────
-  // Change 0.35 to move the eye position forward (+) or backward (-).
-  // Positive = eye in front of the face mesh. Negative = eye inside skull.
-  // Typical range: 0.10 (tight, inside face mesh) to 0.50 (floats in front).
-  const EYE_FORWARD_OFFSET = 0.35;
+  // The eye position is offset forward from the head bone to place the camera
+  // in front of the face mesh (so it doesn't clip through the skull).
+  // This is NOT AI-controlled. The AI changes its view by rotating the head
+  // bone (mixamorighead), and the camera follows.
+  // Typical range: 0.35 (tight) to 0.60 (floaty). Default: 0.50.
+  const EYE_FORWARD_OFFSET = 0.50;
   // ──────────────────────────────────────────────────────────────────────────
 
   const eyePos = headPos.clone().add(forward.clone().multiplyScalar(EYE_FORWARD_OFFSET));
@@ -1775,9 +1797,9 @@ return false;
       // Let gravity take over — zero damping temporarily
       this.capsuleBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     } else {
-      // All other magical locomotion commands (walkforward, strafe, etc) have been removed.
-      // The AI must now physically drive the capsule forward using ground reaction forces (K-GRF)
-      // by placing its feet on the floor and stroking backwards.
+      // All other program names are ignored — the AI must use joint_overrides to move.
+      // Log a warning so developers can see which programs the AI is trying to use.
+      Logger.warn(`HumanoidPhysicsBinder.executeProgramSequence: Unknown program "${program}" ignored. AI must use joint_overrides for locomotion via K-GRF foot strokes.`);
     }
   }
 }

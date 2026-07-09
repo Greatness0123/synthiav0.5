@@ -466,28 +466,39 @@ private async finalizeCycle(outcome: any, cycleId: string) {
         }
       }
 
-      // Convert gaze_target degrees → radians if present
-      if (data.gaze_target && typeof data.gaze_target === 'object') {
-        const gt = data.gaze_target;
-        if (typeof gt.yaw === 'number' && Math.abs(gt.yaw) > Math.PI + 0.1) {
-          gt.yaw = gt.yaw * DEG_TO_RAD;
-        }
-        if (typeof gt.pitch === 'number' && Math.abs(gt.pitch) > Math.PI + 0.1) {
-          gt.pitch = gt.pitch * DEG_TO_RAD;
-        }
-        // Clamp gaze to ±0.44 rad (~25°)
-        gt.yaw   = Math.max(-0.44, Math.min(0.44, gt.yaw ?? 0));
-        gt.pitch = Math.max(-0.44, Math.min(0.44, gt.pitch ?? 0));
-      }
+      // ── Gaze Target converted to head bone rotation ──────────────
+      // The AI controls its first-person view by rotating the head bone
+      // (mixamorighead). A gaze_target { yaw, pitch } is converted into
+      // a joint override on mixamorighead so it goes through the normal
+      // joint validation pipeline (clamping, anatomical limits, etc.)
+      // rather than being forwarded as a separate camera offset.
+      //
+      // gaze_target yaw/pitch are in radians relative to neutral head pose.
+      // Range: head can yaw ±45° (0.79 rad) and pitch ±45° (0.79 rad).
+      // ──────────────────────────────────────────────────────────────
+      const gazeTarget = data.gaze_target || data.actions?.gaze_target || null;
+      if (gazeTarget && typeof gazeTarget === 'object') {
+        let gtYaw = gazeTarget.yaw ?? 0;
+        let gtPitch = gazeTarget.pitch ?? 0;
 
-      const gazeTarget =
-        data.gaze_target ||
-        data.actions?.gaze_target ||
-        null;
+        // Auto-convert degrees → radians if values are large
+        if (Math.abs(gtYaw) > Math.PI + 0.1) gtYaw *= DEG_TO_RAD;
+        if (Math.abs(gtPitch) > Math.PI + 0.1) gtPitch *= DEG_TO_RAD;
+
+        // Clamp to reasonable head rotation range (±45° = ±0.79 rad)
+        gtYaw = Math.max(-0.79, Math.min(0.79, gtYaw));
+        gtPitch = Math.max(-0.79, Math.min(0.79, gtPitch));
+
+        // Inject into joint_overrides as mixamorighead [pitch, yaw, roll]
+        // (Head bone uses X=pitch=forward bend, Y=yaw=turn left)
+        if (!data.actions.joint_overrides['mixamorighead']) {
+          data.actions.joint_overrides['mixamorighead'] = [gtPitch, gtYaw, 0];
+        }
+      }
 
       return {
         ...data,
-        gaze_target: gazeTarget
+        gaze_target: null, // No longer forwarded — was merged into joint_overrides
       };
     } catch (e: any) {
       console.error(`AgentLoop: JSON parse error — ${e.message}`);

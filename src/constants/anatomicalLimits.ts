@@ -109,5 +109,5 @@ export function getRagdollJointLimits(configName: string, dof: number): Anatomic
 }
 
 export const MAX_LINEAR_VELOCITY = 8.0;
-export const MAX_ANGULAR_VELOCITY = 12.0;
+export const MAX_ANGULAR_VELOCITY = 3.0;
 export const WORLD_BOUNDARY_RADIUS = 50;

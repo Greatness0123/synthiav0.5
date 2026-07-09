@@ -225,7 +225,19 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
                   headTransform.quaternion,
                   new THREE.Vector3(1, 1, 1)
                 );
-                worldEngineRef.current?.getCameraManager().update(headMatrix, headTransform.position);
+
+                // Get capsule position/quat for stable chase cam tracking
+                let capsuleQuat: THREE.Quaternion | undefined;
+                let capsulePos: THREE.Vector3 | undefined;
+                const capsuleBody = humanoidBinder.getCapsuleBody();
+                if (capsuleBody?.isValid()) {
+                  const t = capsuleBody.translation();
+                  const r = capsuleBody.rotation();
+                  capsulePos = new THREE.Vector3(t.x, t.y, t.z);
+                  capsuleQuat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+                }
+
+                worldEngineRef.current?.getCameraManager().update(headMatrix, headTransform.position, capsuleQuat, capsulePos);
               }
 
               if (humanoidBinder.isOutOfWorldBounds()) {
@@ -362,25 +374,6 @@ export const useWorld = (containerRef: React.RefObject<HTMLDivElement>) => {
     worldEngineRef.current?.getCameraManager().setMode(worldStore.cameraMode);
   }, [worldStore.cameraMode]);
 
-  // Gaze control: listen for synthia:gaze events from CoordinatorContext
-  useEffect(() => {
-    const handleGaze = (e: Event) => {
-      const { gazeTarget } = (e as CustomEvent).detail;
-      const cam = worldEngineRef.current?.getCameraManager();
-      if (!cam) return;
-
-      if (gazeTarget && typeof gazeTarget === 'object' && 'yaw' in gazeTarget && 'pitch' in gazeTarget) {
-        cam.setGazeOffset(gazeTarget.yaw, gazeTarget.pitch);
-      } else if (gazeTarget && typeof gazeTarget === 'object' && 'x' in gazeTarget) {
-        cam.setGazeTarget(gazeTarget);
-      } else {
-        cam.setGazeTarget(null);
-      }
-    };
-
-    window.addEventListener('synthia:gaze', handleGaze);
-    return () => window.removeEventListener('synthia:gaze', handleGaze);
-  }, []);
 
   const findSpawnPosition = useCallback((skipHumanoidCheck = false): THREE.Vector3 => {
     let humanoidPos = new THREE.Vector3(0, 0, 5);

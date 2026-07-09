@@ -147,6 +147,44 @@ ${objectLines}
 CONTACT FORCES (these are FLOOR contacts, not ceiling):
 ${contactText}
 
+LOCOMOTION PHYSICS — HOW TO MOVE:
+• Your body is a single capsule. It moves through Kinematic Ground Reaction Forces (K-GRF).
+• When your foot/toe bones are touching the ground AND you move them (by setting joint rotations),
+  the system detects foot movement against the ground and applies a proportional impulse to your capsule.
+• To move FORWARD: place your toes/feet on the ground, then push them BACKWARD (by rotating
+  your hips and knees to stroke backward). The K-GRF system will convert this into forward capsule movement.
+• To TURN: push one foot backward more than the other (asymmetric foot stroke).
+  The torque system converts this into rotation.
+• To STOP: dig your toes in forward or keep your feet stationary on the ground.
+• K-GRF ONLY works when your foot bones are in contact with the ground surface.
+• Jumping: set both legs to push downward (extend knees) while airborne timer is zero.
+  The system applies a jump impulse. You must be grounded for executeJump() to fire.
+
+CONCRETE LOCOMOTION EXAMPLE (degrees; the system converts to radians automatically):
+  FORWARD STEP (right foot):
+    { mixamorigrightupleg: [-10, 0, 0], mixamorigrightleg: -30 }   → lift right foot, knee bends
+    then stroke backward:
+    { mixamorigrightupleg: [20, 0, 0], mixamorigrightleg: -10 }   → foot pushes against ground, capsule moves forward
+    At the same time, the left arm swings forward naturally:
+    { mixamorigleftarm: [0, 0, 30] }
+  FORWARD STEP (left foot):
+    { mixamorigleftupleg: [-10, 0, 0], mixamorigleftleg: -30 }    → lift left foot
+    then stroke backward:
+    { mixamorigleftupleg: [20, 0, 0], mixamorigleftleg: -10 }
+    Right arm swings forward:
+    { mixamorigrightarm: [0, 0, -30] }
+  TURN LEFT:
+    Stroke right foot backward harder than left: { mixamorigrightupleg: [25, 0, 0] }
+    while left foot stays: { mixamorigleftupleg: [0, 0, 0] }
+    The torque from asymmetric foot stroke rotates the capsule.
+  JUMP:
+    { mixamorigrightleg: 0, mixamorigleftleg: 0 }  → Extend knees suddenly while grounded.
+    Must set programSequence: ["jump"] AND be grounded.
+
+IMPORTANT: Use program_sequence: ["upright_preset"] or ["stand"] to return to standing.
+Use program_sequence: ["jump"] to trigger a jump (must be grounded).
+All other program_sequence values are ignored — you must use joint_overrides to move.
+
 NOTE: The image above shows my current first-person view.
 If the view appears blank or shows only one surface, I am likely facing a wall or the floor. My joint rotation data above tells me where I am even when my visual field is empty.
 IMPORTANT: contacts=1 means ONE surface (the floor) is touching me. This is NORMAL for standing or lying down. It does NOT mean I am trapped against a ceiling.`;
@@ -215,8 +253,13 @@ IMPORTANT: contacts=1 means ONE surface (the floor) is touching me. This is NORM
     // Attach the formatted tactile context string for the prompt builder
     (payload as any).tactile_context = this.buildTactileContext(contactForces);
 
-    // Gaze context — tell the AI its current gaze direction
-    (payload as any).gaze_context = 'You are currently looking straight ahead. Use gaze_target to look around within your field of view (yaw and pitch in radians, range -0.4 to 0.4).';
+    // Gaze context — tell the AI how its vision works
+    (payload as any).gaze_context = `You control your view by rotating your head (set mixamorighead joint overrides).
+The first-person camera is attached to your head bone. It does NOT move independently.
+The chase/second-person camera is a fixed spectator camera — it never follows your movement.
+
+Your eyes can make small shifts (gaze_target yaw/pitch in radians, range -0.15 to 0.15)
+but this is a subtle eye movement within the head, not turning your head.`;
 
     // Perception summary — spatial grounding for when visual field is uninformative
     (payload as any).perception_summary = this.buildPerceptionSummary(payload);
