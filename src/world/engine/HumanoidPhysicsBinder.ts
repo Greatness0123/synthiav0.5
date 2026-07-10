@@ -1,4 +1,4 @@
-/**
+          /**
  * Humanoid Physics Binder — Single Capsule Approach
  *
  * Instead of creating per-bone rigid bodies + joints (ragdoll), this uses a
@@ -53,6 +53,7 @@ export class HumanoidPhysicsBinder {
   private buildStep: 'A' | 'B' | 'C' | 'D' | null = null;
 
   // Configuration
+  public restArmAngleDeg: number = 75; // Arms-down angle from T-pose (degrees)
   private currentStiffness: number = 0;
   private currentDamping: number = 0;
   private gravity: number = -9.81;
@@ -669,11 +670,12 @@ export class HumanoidPhysicsBinder {
     const name = bone.name.toLowerCase();
 
     // Preserve finger segment bones (segment 3 fingertips have no children but must be controllable)
-    const fingerPattern = /(thumb|index|middle|ring|pinky)\d$/;
+    // Mixamo names include "Hand" in the path, e.g. mixamorigRightHandIndex1, mixamorigRightHandThumb1
+    const fingerPattern = /(thumb|index|middle|ring|pinky)\d+$/;
     if (fingerPattern.test(name)) return false;
 
     // Skip finger/toe terminals (non-standard naming)
-    const fingerToeTerminals = ['thumb4', 'index4', 'middle4', 'ring4', 'pinky4', 'index_tip', 'middle_tip'];
+    const fingerToeTerminals = ['thumb4', 'index4', 'middle4', 'ring4', 'pinky4', 'index_tip', 'middle_tip', 'thumb_tip', 'pinky_tip'];
     if (fingerToeTerminals.some(t => name.includes(t))) return true;
 
     // Skip explicit end markers
@@ -1472,9 +1474,12 @@ return false;
   /**
    * Returns the current motor targets which act as the upright preset 
    * since we initialize the model in an upright pose.
+   * Includes a structured `arms_down_angle_deg` field for the AI providers.
    */
-  public getUprightPreset(): Record<string, number> {
-    const preset: Record<string, number> = {};
+  public getUprightPreset(): Record<string, any> {
+    const preset: Record<string, any> = {
+      arms_down_angle_deg: this.restArmAngleDeg,
+    };
     this.currentTargets.forEach((val, key) => {
       preset[key] = (val as any).scalar ?? (val as any).x ?? (typeof val === 'number' ? val : 0);
     });
@@ -1728,7 +1733,13 @@ return false;
         eulerX = Math.max(limits.min, Math.min(limits.max, eulerX));
       }
 
-      const targetEuler = new THREE.Euler(eulerX, eulerY, eulerZ, 'XYZ');
+      // ARM BONES: Use 'ZYX' Euler order so the first user value (lower/raise) maps to Z axis.
+      // In Mixamo's local bone frame, Z is the axis that lowers/raises the arm, Y is the
+      // axis that swings forward/backward, and X is the twist along the bone.
+      // With 'ZYX' order: user's [pitch, yaw, roll] = Euler(z_rot, y_rot, x_rot, 'ZYX').
+      // This matches the scalar-path convention where the arm uses Z axis.
+      const isArm = canonical.includes('arm') && !canonical.includes('forearm');
+      const targetEuler = new THREE.Euler(eulerX, eulerY, eulerZ, isArm ? 'ZYX' : 'XYZ');
       const desiredDeltaQuat = new THREE.Quaternion().setFromEuler(targetEuler);
 
       // Smoothly slerp towards the desired multi-axis rotation
@@ -1841,8 +1852,9 @@ this.previousFootPositions.clear();
   this.currentTargets.clear();
 
   // Inject Natural Arms-Down Stance as the new upright preset target
-  this.currentTargets.set('mixamorigrightarm', { x: 75 * (Math.PI / 180), y: 0, z: 0, isQuaternion: false });
-  this.currentTargets.set('mixamorigleftarm', { x: 75 * (Math.PI / 180), y: 0, z: 0, isQuaternion: false });
+  const armAngleRad = this.restArmAngleDeg * (Math.PI / 180);
+  this.currentTargets.set('mixamorigrightarm', { x: armAngleRad, y: 0, z: 0, isQuaternion: false });
+  this.currentTargets.set('mixamorigleftarm', { x: armAngleRad, y: 0, z: 0, isQuaternion: false });
 
   this.boneInfoMap.forEach((info, canonical) => {
     const bindQuat = this.bindPoseQuaternions.get(canonical);
@@ -1853,8 +1865,10 @@ this.previousFootPositions.clear();
     }
 
     // Instantly apply arms down if this is the arm bone so it doesn't lerp down from T-pose on spawn
+    // Uses 'ZYX' Euler order: user value [armAngleRad, 0, 0] maps to Z rotation (lower/raise),
+    // which matches the convention in updateMotorTargets() where arm bones use 'ZYX'.
     if (canonical === 'mixamorigrightarm' || canonical === 'mixamorigleftarm') {
-      const targetEuler = new THREE.Euler(75 * (Math.PI / 180), 0, 0, 'XYZ');
+      const targetEuler = new THREE.Euler(armAngleRad, 0, 0, 'ZYX');
       const targetDeltaQuat = new THREE.Quaternion().setFromEuler(targetEuler);
       if (bindQuat) {
         const finalQuat = bindQuat.clone().multiply(targetDeltaQuat);

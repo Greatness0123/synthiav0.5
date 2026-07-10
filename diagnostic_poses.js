@@ -27,6 +27,10 @@
  *    Naming: mixamorig{left|right}{thumb|index|middle|ring|pinky}{1|2|3}
  *    Wrist: mixamorig{left|right}hand — X=flex/extension, Z=deviation
  *
+ * Euler Order: Arm/leg multi-DOF joints now use YXZ order (yaw-then-pitch-then-roll)
+ *   to avoid gimbal lock. The pose values [pitch, yaw, roll] are remapped internally.
+ *   See HumanoidPhysicsBinder.updateMotorTargets() for details.
+ *
  * Usage: paste individual sendPose() or sendSequence() calls into the browser console.
  *        Call sendPose("RESET") between different poses to return to bind pose.
  */
@@ -53,7 +57,7 @@ function sendSequence(name, frames, options = {}) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // TIER 0: RESET
 // ═══════════════════════════════════════════════════════════════════════════════
-sendPose("RESET: T-Pose (all bones to bind pose)", {}, ["upright_preset"]);
+sendPose("RESET: Arms-Down Upright Stance (uses restArmAngleDeg)", {}, ["upright_preset"]);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TIER 1: SINGLE AXIS ISOLATION
@@ -102,57 +106,57 @@ sendPose("RESET (before finger tests)", {}, ["upright_preset"]);
 // Open Hand — all fingers fully extended (0°), wrist neutral
 sendPose("Open Hand: Right", {
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightthumb1': 0, 'mixamorigrightthumb2': 0, 'mixamorigrightthumb3': 0,
-  'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-  'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-  'mixamorigrightring1': 0, 'mixamorigrightring2': 0, 'mixamorigrightring3': 0,
-  'mixamorigrightpinky1': 0, 'mixamorigrightpinky2': 0, 'mixamorigrightpinky3': 0,
+  'mixamorigrighthandthumb1': 0, 'mixamorigrighthandthumb2': 0, 'mixamorigrighthandthumb3': 0,
+  'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+  'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+  'mixamorigrighthandring1': 0, 'mixamorigrighthandring2': 0, 'mixamorigrighthandring3': 0,
+  'mixamorigrighthandpinky1': 0, 'mixamorigrighthandpinky2': 0, 'mixamorigrighthandpinky3': 0,
   'mixamorigrightarm': [75 * DEG, 0, 0], // Arm at side
 });
 
 sendPose("Open Hand: Left", {
   'mixamoriglefthand': [0, 0, 0],
-  'mixamorigleftthumb1': 0, 'mixamorigleftthumb2': 0, 'mixamorigleftthumb3': 0,
-  'mixamorigleftindex1': 0, 'mixamorigleftindex2': 0, 'mixamorigleftindex3': 0,
-  'mixamorigleftmiddle1': 0, 'mixamorigleftmiddle2': 0, 'mixamorigleftmiddle3': 0,
-  'mixamorigleftring1': 0, 'mixamorigleftring2': 0, 'mixamorigleftring3': 0,
-  'mixamorigleftpinky1': 0, 'mixamorigleftpinky2': 0, 'mixamorigleftpinky3': 0,
+  'mixamoriglefthandthumb1': 0, 'mixamoriglefthandthumb2': 0, 'mixamoriglefthandthumb3': 0,
+  'mixamoriglefthandindex1': 0, 'mixamoriglefthandindex2': 0, 'mixamoriglefthandindex3': 0,
+  'mixamoriglefthandmiddle1': 0, 'mixamoriglefthandmiddle2': 0, 'mixamoriglefthandmiddle3': 0,
+  'mixamoriglefthandring1': 0, 'mixamoriglefthandring2': 0, 'mixamoriglefthandring3': 0,
+  'mixamoriglefthandpinky1': 0, 'mixamoriglefthandpinky2': 0, 'mixamoriglefthandpinky3': 0,
   'mixamorigleftarm': [75 * DEG, 0, 0],
 });
 
 // Closed Fist — all fingers flexed tightly
 sendPose("Closed Fist: Right", {
   'mixamorigrighthand': [10 * DEG, 0, 0], // Slight wrist flex
-  'mixamorigrightthumb1': -30 * DEG,
-  'mixamorigrightthumb2': -45 * DEG,
-  'mixamorigrightthumb3': -30 * DEG,
-  'mixamorigrightindex1': -60 * DEG, 'mixamorigrightindex2': -80 * DEG, 'mixamorigrightindex3': -60 * DEG,
-  'mixamorigrightmiddle1': -60 * DEG, 'mixamorigrightmiddle2': -80 * DEG, 'mixamorigrightmiddle3': -60 * DEG,
-  'mixamorigrightring1': -60 * DEG, 'mixamorigrightring2': -80 * DEG, 'mixamorigrightring3': -60 * DEG,
-  'mixamorigrightpinky1': -60 * DEG, 'mixamorigrightpinky2': -80 * DEG, 'mixamorigrightpinky3': -60 * DEG,
+  'mixamorigrighthandthumb1': -30 * DEG,
+  'mixamorigrighthandthumb2': -45 * DEG,
+  'mixamorigrighthandthumb3': -30 * DEG,
+  'mixamorigrighthandindex1': -60 * DEG, 'mixamorigrighthandindex2': -80 * DEG, 'mixamorigrighthandindex3': -60 * DEG,
+  'mixamorigrighthandmiddle1': -60 * DEG, 'mixamorigrighthandmiddle2': -80 * DEG, 'mixamorigrighthandmiddle3': -60 * DEG,
+  'mixamorigrighthandring1': -60 * DEG, 'mixamorigrighthandring2': -80 * DEG, 'mixamorigrighthandring3': -60 * DEG,
+  'mixamorigrighthandpinky1': -60 * DEG, 'mixamorigrighthandpinky2': -80 * DEG, 'mixamorigrighthandpinky3': -60 * DEG,
   'mixamorigrightarm': [75 * DEG, 0, 0],
 });
 
 sendPose("Closed Fist: Left", {
   'mixamoriglefthand': [10 * DEG, 0, 0],
-  'mixamorigleftthumb1': -30 * DEG,
-  'mixamorigleftthumb2': -45 * DEG,
-  'mixamorigleftthumb3': -30 * DEG,
-  'mixamorigleftindex1': -60 * DEG, 'mixamorigleftindex2': -80 * DEG, 'mixamorigleftindex3': -60 * DEG,
-  'mixamorigleftmiddle1': -60 * DEG, 'mixamorigleftmiddle2': -80 * DEG, 'mixamorigleftmiddle3': -60 * DEG,
-  'mixamorigleftring1': -60 * DEG, 'mixamorigleftring2': -80 * DEG, 'mixamorigleftring3': -60 * DEG,
-  'mixamorigleftpinky1': -60 * DEG, 'mixamorigleftpinky2': -80 * DEG, 'mixamorigleftpinky3': -60 * DEG,
+  'mixamoriglefthandthumb1': -30 * DEG,
+  'mixamoriglefthandthumb2': -45 * DEG,
+  'mixamoriglefthandthumb3': -30 * DEG,
+  'mixamoriglefthandindex1': -60 * DEG, 'mixamoriglefthandindex2': -80 * DEG, 'mixamoriglefthandindex3': -60 * DEG,
+  'mixamoriglefthandmiddle1': -60 * DEG, 'mixamoriglefthandmiddle2': -80 * DEG, 'mixamoriglefthandmiddle3': -60 * DEG,
+  'mixamoriglefthandring1': -60 * DEG, 'mixamoriglefthandring2': -80 * DEG, 'mixamoriglefthandring3': -60 * DEG,
+  'mixamoriglefthandpinky1': -60 * DEG, 'mixamoriglefthandpinky2': -80 * DEG, 'mixamoriglefthandpinky3': -60 * DEG,
   'mixamorigleftarm': [75 * DEG, 0, 0],
 });
 
 // Pointing — index extended, all others flexed
 sendPose("Point: Right Index", {
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-  'mixamorigrightthumb1': 0, 'mixamorigrightthumb2': 0, 'mixamorigrightthumb3': 0,
-  'mixamorigrightmiddle1': -60 * DEG, 'mixamorigrightmiddle2': -80 * DEG, 'mixamorigrightmiddle3': -60 * DEG,
-  'mixamorigrightring1': -60 * DEG, 'mixamorigrightring2': -80 * DEG, 'mixamorigrightring3': -60 * DEG,
-  'mixamorigrightpinky1': -60 * DEG, 'mixamorigrightpinky2': -80 * DEG, 'mixamorigrightpinky3': -60 * DEG,
+  'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+  'mixamorigrighthandthumb1': 0, 'mixamorigrighthandthumb2': 0, 'mixamorigrighthandthumb3': 0,
+  'mixamorigrighthandmiddle1': -60 * DEG, 'mixamorigrighthandmiddle2': -80 * DEG, 'mixamorigrighthandmiddle3': -60 * DEG,
+  'mixamorigrighthandring1': -60 * DEG, 'mixamorigrighthandring2': -80 * DEG, 'mixamorigrighthandring3': -60 * DEG,
+  'mixamorigrighthandpinky1': -60 * DEG, 'mixamorigrighthandpinky2': -80 * DEG, 'mixamorigrighthandpinky3': -60 * DEG,
   'mixamorigrightarm': [60 * DEG, 0, -60 * DEG], // Arm forward
   'mixamorigrightforearm': -20 * DEG,
 });
@@ -160,11 +164,11 @@ sendPose("Point: Right Index", {
 // Peace Sign — index + middle extended, ring + pinky flexed
 sendPose("Peace Sign: Right", {
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-  'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-  'mixamorigrightthumb1': -20 * DEG, 'mixamorigrightthumb2': -30 * DEG, 'mixamorigrightthumb3': -20 * DEG,
-  'mixamorigrightring1': -60 * DEG, 'mixamorigrightring2': -80 * DEG, 'mixamorigrightring3': -60 * DEG,
-  'mixamorigrightpinky1': -60 * DEG, 'mixamorigrightpinky2': -80 * DEG, 'mixamorigrightpinky3': -60 * DEG,
+  'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+  'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+  'mixamorigrighthandthumb1': -20 * DEG, 'mixamorigrighthandthumb2': -30 * DEG, 'mixamorigrighthandthumb3': -20 * DEG,
+  'mixamorigrighthandring1': -60 * DEG, 'mixamorigrighthandring2': -80 * DEG, 'mixamorigrighthandring3': -60 * DEG,
+  'mixamorigrighthandpinky1': -60 * DEG, 'mixamorigrighthandpinky2': -80 * DEG, 'mixamorigrighthandpinky3': -60 * DEG,
   'mixamorigrightarm': [60 * DEG, 0, -50 * DEG],
   'mixamorigrightforearm': -10 * DEG,
 });
@@ -172,11 +176,11 @@ sendPose("Peace Sign: Right", {
 // "OK" Sign — thumb + index form circle, others extended
 sendPose("OK Sign: Right", {
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightthumb1': -40 * DEG, 'mixamorigrightthumb2': -60 * DEG, 'mixamorigrightthumb3': -40 * DEG,
-  'mixamorigrightindex1': -30 * DEG, 'mixamorigrightindex2': -50 * DEG, 'mixamorigrightindex3': -40 * DEG,
-  'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-  'mixamorigrightring1': 0, 'mixamorigrightring2': 0, 'mixamorigrightring3': 0,
-  'mixamorigrightpinky1': 0, 'mixamorigrightpinky2': 0, 'mixamorigrightpinky3': 0,
+  'mixamorigrighthandthumb1': -40 * DEG, 'mixamorigrighthandthumb2': -60 * DEG, 'mixamorigrighthandthumb3': -40 * DEG,
+  'mixamorigrighthandindex1': -30 * DEG, 'mixamorigrighthandindex2': -50 * DEG, 'mixamorigrighthandindex3': -40 * DEG,
+  'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+  'mixamorigrighthandring1': 0, 'mixamorigrighthandring2': 0, 'mixamorigrighthandring3': 0,
+  'mixamorigrighthandpinky1': 0, 'mixamorigrighthandpinky2': 0, 'mixamorigrighthandpinky3': 0,
   'mixamorigrightarm': [70 * DEG, 0, -30 * DEG],
   'mixamorigrightforearm': -30 * DEG,
 });
@@ -184,11 +188,11 @@ sendPose("OK Sign: Right", {
 // Thumbs Up
 sendPose("Thumbs Up: Right", {
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightthumb1': -90 * DEG, 'mixamorigrightthumb2': 0, 'mixamorigrightthumb3': 0,
-  'mixamorigrightindex1': -60 * DEG, 'mixamorigrightindex2': -80 * DEG, 'mixamorigrightindex3': -60 * DEG,
-  'mixamorigrightmiddle1': -60 * DEG, 'mixamorigrightmiddle2': -80 * DEG, 'mixamorigrightmiddle3': -60 * DEG,
-  'mixamorigrightring1': -60 * DEG, 'mixamorigrightring2': -80 * DEG, 'mixamorigrightring3': -60 * DEG,
-  'mixamorigrightpinky1': -60 * DEG, 'mixamorigrightpinky2': -80 * DEG, 'mixamorigrightpinky3': -60 * DEG,
+  'mixamorigrighthandthumb1': -90 * DEG, 'mixamorigrighthandthumb2': 0, 'mixamorigrighthandthumb3': 0,
+  'mixamorigrighthandindex1': -60 * DEG, 'mixamorigrighthandindex2': -80 * DEG, 'mixamorigrighthandindex3': -60 * DEG,
+  'mixamorigrighthandmiddle1': -60 * DEG, 'mixamorigrighthandmiddle2': -80 * DEG, 'mixamorigrighthandmiddle3': -60 * DEG,
+  'mixamorigrighthandring1': -60 * DEG, 'mixamorigrighthandring2': -80 * DEG, 'mixamorigrighthandring3': -60 * DEG,
+  'mixamorigrighthandpinky1': -60 * DEG, 'mixamorigrighthandpinky2': -80 * DEG, 'mixamorigrighthandpinky3': -60 * DEG,
   'mixamorigrightarm': [60 * DEG, 0, -30 * DEG],
   'mixamorigrightforearm': -20 * DEG,
 });
@@ -196,21 +200,21 @@ sendPose("Thumbs Up: Right", {
 // Fingers Half-Flexed (gradient thumb→pinky)
 sendPose("Fingers Half-Flexed: Right", {
   'mixamorigrighthand': [5 * DEG, 0, 0],
-  'mixamorigrightthumb1': -20 * DEG, 'mixamorigrightthumb2': -30 * DEG, 'mixamorigrightthumb3': -20 * DEG,
-  'mixamorigrightindex1': -15 * DEG, 'mixamorigrightindex2': -20 * DEG, 'mixamorigrightindex3': -15 * DEG,
-  'mixamorigrightmiddle1': -15 * DEG, 'mixamorigrightmiddle2': -20 * DEG, 'mixamorigrightmiddle3': -15 * DEG,
-  'mixamorigrightring1': -10 * DEG, 'mixamorigrightring2': -15 * DEG, 'mixamorigrightring3': -10 * DEG,
-  'mixamorigrightpinky1': -5 * DEG, 'mixamorigrightpinky2': -10 * DEG, 'mixamorigrightpinky3': -5 * DEG,
+  'mixamorigrighthandthumb1': -20 * DEG, 'mixamorigrighthandthumb2': -30 * DEG, 'mixamorigrighthandthumb3': -20 * DEG,
+  'mixamorigrighthandindex1': -15 * DEG, 'mixamorigrighthandindex2': -20 * DEG, 'mixamorigrighthandindex3': -15 * DEG,
+  'mixamorigrighthandmiddle1': -15 * DEG, 'mixamorigrighthandmiddle2': -20 * DEG, 'mixamorigrighthandmiddle3': -15 * DEG,
+  'mixamorigrighthandring1': -10 * DEG, 'mixamorigrighthandring2': -15 * DEG, 'mixamorigrighthandring3': -10 * DEG,
+  'mixamorigrighthandpinky1': -5 * DEG, 'mixamorigrighthandpinky2': -10 * DEG, 'mixamorigrighthandpinky3': -5 * DEG,
   'mixamorigrightarm': [75 * DEG, 0, 0],
 });
 
 sendPose("Fingers Half-Flexed: Left", {
   'mixamoriglefthand': [5 * DEG, 0, 0],
-  'mixamorigleftthumb1': -20 * DEG, 'mixamorigleftthumb2': -30 * DEG, 'mixamorigleftthumb3': -20 * DEG,
-  'mixamorigleftindex1': -15 * DEG, 'mixamorigleftindex2': -20 * DEG, 'mixamorigleftindex3': -15 * DEG,
-  'mixamorigleftmiddle1': -15 * DEG, 'mixamorigleftmiddle2': -20 * DEG, 'mixamorigleftmiddle3': -15 * DEG,
-  'mixamorigleftring1': -10 * DEG, 'mixamorigleftring2': -15 * DEG, 'mixamorigleftring3': -10 * DEG,
-  'mixamorigleftpinky1': -5 * DEG, 'mixamorigleftpinky2': -10 * DEG, 'mixamorigleftpinky3': -5 * DEG,
+  'mixamoriglefthandthumb1': -20 * DEG, 'mixamoriglefthandthumb2': -30 * DEG, 'mixamoriglefthandthumb3': -20 * DEG,
+  'mixamoriglefthandindex1': -15 * DEG, 'mixamoriglefthandindex2': -20 * DEG, 'mixamoriglefthandindex3': -15 * DEG,
+  'mixamoriglefthandmiddle1': -15 * DEG, 'mixamoriglefthandmiddle2': -20 * DEG, 'mixamoriglefthandmiddle3': -15 * DEG,
+  'mixamoriglefthandring1': -10 * DEG, 'mixamoriglefthandring2': -15 * DEG, 'mixamoriglefthandring3': -10 * DEG,
+  'mixamoriglefthandpinky1': -5 * DEG, 'mixamoriglefthandpinky2': -10 * DEG, 'mixamoriglefthandpinky3': -5 * DEG,
   'mixamorigleftarm': [75 * DEG, 0, 0],
 });
 
@@ -222,30 +226,30 @@ sendPose("Natural Arms-Down Stance", {
   'mixamorigrightarm': [75 * DEG, 0, 0],
   'mixamorigleftarm':  [75 * DEG, 0, 0],
   'mixamorigrighthand': [5 * DEG, 0, 0],
-  'mixamorigrightindex1': -5 * DEG, 'mixamorigrightindex2': -5 * DEG,
-  'mixamorigrightmiddle1': -5 * DEG, 'mixamorigrightmiddle2': -5 * DEG,
-  'mixamorigrightring1': -5 * DEG, 'mixamorigrightring2': -5 * DEG,
-  'mixamorigrightpinky1': -5 * DEG, 'mixamorigrightpinky2': -5 * DEG,
+  'mixamorigrighthandindex1': -5 * DEG, 'mixamorigrighthandindex2': -5 * DEG,
+  'mixamorigrighthandmiddle1': -5 * DEG, 'mixamorigrighthandmiddle2': -5 * DEG,
+  'mixamorigrighthandring1': -5 * DEG, 'mixamorigrighthandring2': -5 * DEG,
+  'mixamorigrighthandpinky1': -5 * DEG, 'mixamorigrighthandpinky2': -5 * DEG,
   'mixamoriglefthand': [5 * DEG, 0, 0],
-  'mixamorigleftindex1': -5 * DEG, 'mixamorigleftindex2': -5 * DEG,
-  'mixamorigleftmiddle1': -5 * DEG, 'mixamorigleftmiddle2': -5 * DEG,
-  'mixamorigleftring1': -5 * DEG, 'mixamorigleftring2': -5 * DEG,
-  'mixamorigleftpinky1': -5 * DEG, 'mixamorigleftpinky2': -5 * DEG,
+  'mixamoriglefthandindex1': -5 * DEG, 'mixamoriglefthandindex2': -5 * DEG,
+  'mixamoriglefthandmiddle1': -5 * DEG, 'mixamoriglefthandmiddle2': -5 * DEG,
+  'mixamoriglefthandring1': -5 * DEG, 'mixamoriglefthandring2': -5 * DEG,
+  'mixamoriglefthandpinky1': -5 * DEG, 'mixamoriglefthandpinky2': -5 * DEG,
 });
 
 sendPose("Arms Overhead", {
   'mixamorigrightarm': [-100 * DEG, 0, 0],
   'mixamorigleftarm':  [-100 * DEG, 0, 0],
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-  'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-  'mixamorigrightring1': 0, 'mixamorigrightring2': 0, 'mixamorigrightring3': 0,
-  'mixamorigrightpinky1': 0, 'mixamorigrightpinky2': 0, 'mixamorigrightpinky3': 0,
+  'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+  'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+  'mixamorigrighthandring1': 0, 'mixamorigrighthandring2': 0, 'mixamorigrighthandring3': 0,
+  'mixamorigrighthandpinky1': 0, 'mixamorigrighthandpinky2': 0, 'mixamorigrighthandpinky3': 0,
   'mixamoriglefthand': [0, 0, 0],
-  'mixamorigleftindex1': 0, 'mixamorigleftindex2': 0, 'mixamorigleftindex3': 0,
-  'mixamorigleftmiddle1': 0, 'mixamorigleftmiddle2': 0, 'mixamorigleftmiddle3': 0,
-  'mixamorigleftring1': 0, 'mixamorigleftring2': 0, 'mixamorigleftring3': 0,
-  'mixamorigleftpinky1': 0, 'mixamorigleftpinky2': 0, 'mixamorigleftpinky3': 0,
+  'mixamoriglefthandindex1': 0, 'mixamoriglefthandindex2': 0, 'mixamoriglefthandindex3': 0,
+  'mixamoriglefthandmiddle1': 0, 'mixamoriglefthandmiddle2': 0, 'mixamoriglefthandmiddle3': 0,
+  'mixamoriglefthandring1': 0, 'mixamoriglefthandring2': 0, 'mixamoriglefthandring3': 0,
+  'mixamoriglefthandpinky1': 0, 'mixamoriglefthandpinky2': 0, 'mixamoriglefthandpinky3': 0,
 });
 
 sendPose("Both Arms Reach Forward", {
@@ -253,11 +257,11 @@ sendPose("Both Arms Reach Forward", {
   'mixamorigleftarm':  [10 * DEG, 0,  80 * DEG],
   'mixamorigspine': 10 * DEG,
   'mixamorigrighthand': [10 * DEG, 0, 0],
-  'mixamorigrightindex1': -10 * DEG, 'mixamorigrightindex2': -10 * DEG,
-  'mixamorigrightmiddle1': -10 * DEG, 'mixamorigrightmiddle2': -10 * DEG,
+  'mixamorigrighthandindex1': -10 * DEG, 'mixamorigrighthandindex2': -10 * DEG,
+  'mixamorigrighthandmiddle1': -10 * DEG, 'mixamorigrighthandmiddle2': -10 * DEG,
   'mixamoriglefthand': [10 * DEG, 0, 0],
-  'mixamorigleftindex1': -10 * DEG, 'mixamorigleftindex2': -10 * DEG,
-  'mixamorigleftmiddle1': -10 * DEG, 'mixamorigleftmiddle2': -10 * DEG,
+  'mixamoriglefthandindex1': -10 * DEG, 'mixamoriglefthandindex2': -10 * DEG,
+  'mixamoriglefthandmiddle1': -10 * DEG, 'mixamoriglefthandmiddle2': -10 * DEG,
 });
 
 sendPose("Defensive Guard", {
@@ -268,15 +272,15 @@ sendPose("Defensive Guard", {
   'mixamorigspine': 5 * DEG,
   'mixamorighead': 10 * DEG,
   'mixamorigrighthand': [15 * DEG, 0, 0],
-  'mixamorigrightindex1': -70 * DEG, 'mixamorigrightindex2': -90 * DEG, 'mixamorigrightindex3': -70 * DEG,
-  'mixamorigrightmiddle1': -70 * DEG, 'mixamorigrightmiddle2': -90 * DEG, 'mixamorigrightmiddle3': -70 * DEG,
-  'mixamorigrightring1': -70 * DEG, 'mixamorigrightring2': -90 * DEG, 'mixamorigrightring3': -70 * DEG,
-  'mixamorigrightpinky1': -70 * DEG, 'mixamorigrightpinky2': -90 * DEG, 'mixamorigrightpinky3': -70 * DEG,
+  'mixamorigrighthandindex1': -70 * DEG, 'mixamorigrighthandindex2': -90 * DEG, 'mixamorigrighthandindex3': -70 * DEG,
+  'mixamorigrighthandmiddle1': -70 * DEG, 'mixamorigrighthandmiddle2': -90 * DEG, 'mixamorigrighthandmiddle3': -70 * DEG,
+  'mixamorigrighthandring1': -70 * DEG, 'mixamorigrighthandring2': -90 * DEG, 'mixamorigrighthandring3': -70 * DEG,
+  'mixamorigrighthandpinky1': -70 * DEG, 'mixamorigrighthandpinky2': -90 * DEG, 'mixamorigrighthandpinky3': -70 * DEG,
   'mixamoriglefthand': [15 * DEG, 0, 0],
-  'mixamorigleftindex1': -70 * DEG, 'mixamorigleftindex2': -90 * DEG, 'mixamorigleftindex3': -70 * DEG,
-  'mixamorigleftmiddle1': -70 * DEG, 'mixamorigleftmiddle2': -90 * DEG, 'mixamorigleftmiddle3': -70 * DEG,
-  'mixamorigleftring1': -70 * DEG, 'mixamorigleftring2': -90 * DEG, 'mixamorigleftring3': -70 * DEG,
-  'mixamorigleftpinky1': -70 * DEG, 'mixamorigleftpinky2': -90 * DEG, 'mixamorigleftpinky3': -70 * DEG,
+  'mixamoriglefthandindex1': -70 * DEG, 'mixamoriglefthandindex2': -90 * DEG, 'mixamoriglefthandindex3': -70 * DEG,
+  'mixamoriglefthandmiddle1': -70 * DEG, 'mixamoriglefthandmiddle2': -90 * DEG, 'mixamoriglefthandmiddle3': -70 * DEG,
+  'mixamoriglefthandring1': -70 * DEG, 'mixamoriglefthandring2': -90 * DEG, 'mixamoriglefthandring3': -70 * DEG,
+  'mixamoriglefthandpinky1': -70 * DEG, 'mixamoriglefthandpinky2': -90 * DEG, 'mixamoriglefthandpinky3': -70 * DEG,
 });
 
 sendPose("Wave Right Hand", {
@@ -284,10 +288,10 @@ sendPose("Wave Right Hand", {
   'mixamorigrightforearm': -60 * DEG,
   'mixamorighead': [10 * DEG, -15 * DEG, 0],
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-  'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-  'mixamorigrightring1': 0, 'mixamorigrightring2': 0, 'mixamorigrightring3': 0,
-  'mixamorigrightpinky1': 0, 'mixamorigrightpinky2': 0, 'mixamorigrightpinky3': 0,
+  'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+  'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+  'mixamorigrighthandring1': 0, 'mixamorigrighthandring2': 0, 'mixamorigrighthandring3': 0,
+  'mixamorigrighthandpinky1': 0, 'mixamorigrighthandpinky2': 0, 'mixamorigrighthandpinky3': 0,
 });
 
 sendPose("Crouch / Squat", {
@@ -302,11 +306,11 @@ sendPose("Crouch / Squat", {
   'mixamorigrightforearm': -30 * DEG,
   'mixamorigleftforearm': -30 * DEG,
   'mixamorigrighthand': [15 * DEG, 0, 0],
-  'mixamorigrightindex1': -20 * DEG, 'mixamorigrightindex2': -30 * DEG,
-  'mixamorigrightmiddle1': -20 * DEG, 'mixamorigrightmiddle2': -30 * DEG,
+  'mixamorigrighthandindex1': -20 * DEG, 'mixamorigrighthandindex2': -30 * DEG,
+  'mixamorigrighthandmiddle1': -20 * DEG, 'mixamorigrighthandmiddle2': -30 * DEG,
   'mixamoriglefthand': [15 * DEG, 0, 0],
-  'mixamorigleftindex1': -20 * DEG, 'mixamorigleftindex2': -30 * DEG,
-  'mixamorigleftmiddle1': -20 * DEG, 'mixamorigleftmiddle2': -30 * DEG,
+  'mixamoriglefthandindex1': -20 * DEG, 'mixamoriglefthandindex2': -30 * DEG,
+  'mixamoriglefthandmiddle1': -20 * DEG, 'mixamoriglefthandmiddle2': -30 * DEG,
 });
 
 // Galileo Thinking Pose — with specific finger placement near chin
@@ -317,18 +321,18 @@ sendPose("Galileo Thinking Pose", {
   'mixamorigrightarm': [15 * DEG, 0, -50 * DEG],
   'mixamorigrightforearm': -130 * DEG,
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightthumb1': -30 * DEG, 'mixamorigrightthumb2': -50 * DEG, 'mixamorigrightthumb3': -30 * DEG,
-  'mixamorigrightindex1': -25 * DEG, 'mixamorigrightindex2': -40 * DEG, 'mixamorigrightindex3': -30 * DEG,
-  'mixamorigrightmiddle1': -40 * DEG, 'mixamorigrightmiddle2': -60 * DEG, 'mixamorigrightmiddle3': -40 * DEG,
-  'mixamorigrightring1': -50 * DEG, 'mixamorigrightring2': -70 * DEG, 'mixamorigrightring3': -50 * DEG,
-  'mixamorigrightpinky1': -60 * DEG, 'mixamorigrightpinky2': -80 * DEG, 'mixamorigrightpinky3': -60 * DEG,
+  'mixamorigrighthandthumb1': -30 * DEG, 'mixamorigrighthandthumb2': -50 * DEG, 'mixamorigrighthandthumb3': -30 * DEG,
+  'mixamorigrighthandindex1': -25 * DEG, 'mixamorigrighthandindex2': -40 * DEG, 'mixamorigrighthandindex3': -30 * DEG,
+  'mixamorigrighthandmiddle1': -40 * DEG, 'mixamorigrighthandmiddle2': -60 * DEG, 'mixamorigrighthandmiddle3': -40 * DEG,
+  'mixamorigrighthandring1': -50 * DEG, 'mixamorigrighthandring2': -70 * DEG, 'mixamorigrighthandring3': -50 * DEG,
+  'mixamorigrighthandpinky1': -60 * DEG, 'mixamorigrighthandpinky2': -80 * DEG, 'mixamorigrighthandpinky3': -60 * DEG,
   'mixamorigleftarm': [75 * DEG, 0, 0],
   'mixamorigleftforearm': -10 * DEG,
   'mixamoriglefthand': [5 * DEG, 0, 0],
-  'mixamorigleftindex1': -10 * DEG, 'mixamorigleftindex2': -15 * DEG,
-  'mixamorigleftmiddle1': -10 * DEG, 'mixamorigleftmiddle2': -15 * DEG,
-  'mixamorigleftring1': -10 * DEG, 'mixamorigleftring2': -15 * DEG,
-  'mixamorigleftpinky1': -10 * DEG, 'mixamorigleftpinky2': -15 * DEG,
+  'mixamoriglefthandindex1': -10 * DEG, 'mixamoriglefthandindex2': -15 * DEG,
+  'mixamoriglefthandmiddle1': -10 * DEG, 'mixamoriglefthandmiddle2': -15 * DEG,
+  'mixamoriglefthandring1': -10 * DEG, 'mixamoriglefthandring2': -15 * DEG,
+  'mixamoriglefthandpinky1': -10 * DEG, 'mixamoriglefthandpinky2': -15 * DEG,
 });
 
 sendPose("Hands Forward, Fingers Extended", {
@@ -338,17 +342,17 @@ sendPose("Hands Forward, Fingers Extended", {
   'mixamorigleftforearm': -5 * DEG,
   'mixamorigspine': 5 * DEG,
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightthumb1': -15 * DEG, 'mixamorigrightthumb2': -20 * DEG, 'mixamorigrightthumb3': -10 * DEG,
-  'mixamorigrightindex1': -20 * DEG, 'mixamorigrightindex2': -25 * DEG, 'mixamorigrightindex3': -15 * DEG,
-  'mixamorigrightmiddle1': -15 * DEG, 'mixamorigrightmiddle2': -20 * DEG, 'mixamorigrightmiddle3': -10 * DEG,
-  'mixamorigrightring1': -10 * DEG, 'mixamorigrightring2': -15 * DEG, 'mixamorigrightring3': -10 * DEG,
-  'mixamorigrightpinky1': -5 * DEG, 'mixamorigrightpinky2': -10 * DEG, 'mixamorigrightpinky3': -5 * DEG,
+  'mixamorigrighthandthumb1': -15 * DEG, 'mixamorigrighthandthumb2': -20 * DEG, 'mixamorigrighthandthumb3': -10 * DEG,
+  'mixamorigrighthandindex1': -20 * DEG, 'mixamorigrighthandindex2': -25 * DEG, 'mixamorigrighthandindex3': -15 * DEG,
+  'mixamorigrighthandmiddle1': -15 * DEG, 'mixamorigrighthandmiddle2': -20 * DEG, 'mixamorigrighthandmiddle3': -10 * DEG,
+  'mixamorigrighthandring1': -10 * DEG, 'mixamorigrighthandring2': -15 * DEG, 'mixamorigrighthandring3': -10 * DEG,
+  'mixamorigrighthandpinky1': -5 * DEG, 'mixamorigrighthandpinky2': -10 * DEG, 'mixamorigrighthandpinky3': -5 * DEG,
   'mixamoriglefthand': [0, 0, 0],
-  'mixamorigleftthumb1': -15 * DEG, 'mixamorigleftthumb2': -20 * DEG, 'mixamorigleftthumb3': -10 * DEG,
-  'mixamorigleftindex1': -20 * DEG, 'mixamorigleftindex2': -25 * DEG, 'mixamorigleftindex3': -15 * DEG,
-  'mixamorigleftmiddle1': -15 * DEG, 'mixamorigleftmiddle2': -20 * DEG, 'mixamorigleftmiddle3': -10 * DEG,
-  'mixamorigleftring1': -10 * DEG, 'mixamorigleftring2': -15 * DEG, 'mixamorigleftring3': -10 * DEG,
-  'mixamorigleftpinky1': -5 * DEG, 'mixamorigleftpinky2': -10 * DEG, 'mixamorigleftpinky3': -5 * DEG,
+  'mixamoriglefthandthumb1': -15 * DEG, 'mixamoriglefthandthumb2': -20 * DEG, 'mixamoriglefthandthumb3': -10 * DEG,
+  'mixamoriglefthandindex1': -20 * DEG, 'mixamoriglefthandindex2': -25 * DEG, 'mixamoriglefthandindex3': -15 * DEG,
+  'mixamoriglefthandmiddle1': -15 * DEG, 'mixamoriglefthandmiddle2': -20 * DEG, 'mixamoriglefthandmiddle3': -10 * DEG,
+  'mixamoriglefthandring1': -10 * DEG, 'mixamoriglefthandring2': -15 * DEG, 'mixamoriglefthandring3': -10 * DEG,
+  'mixamoriglefthandpinky1': -5 * DEG, 'mixamoriglefthandpinky2': -10 * DEG, 'mixamoriglefthandpinky3': -5 * DEG,
 });
 
 sendPose("Hands on Hips", {
@@ -357,15 +361,15 @@ sendPose("Hands on Hips", {
   'mixamorigrightforearm': -80 * DEG,
   'mixamorigleftforearm': -80 * DEG,
   'mixamorigrighthand': [10 * DEG, 0, 0],
-  'mixamorigrightindex1': -60 * DEG, 'mixamorigrightindex2': -50 * DEG, 'mixamorigrightindex3': -30 * DEG,
-  'mixamorigrightmiddle1': -60 * DEG, 'mixamorigrightmiddle2': -50 * DEG, 'mixamorigrightmiddle3': -30 * DEG,
-  'mixamorigrightring1': -60 * DEG, 'mixamorigrightring2': -50 * DEG, 'mixamorigrightring3': -30 * DEG,
-  'mixamorigrightpinky1': -50 * DEG, 'mixamorigrightpinky2': -40 * DEG, 'mixamorigrightpinky3': -20 * DEG,
+  'mixamorigrighthandindex1': -60 * DEG, 'mixamorigrighthandindex2': -50 * DEG, 'mixamorigrighthandindex3': -30 * DEG,
+  'mixamorigrighthandmiddle1': -60 * DEG, 'mixamorigrighthandmiddle2': -50 * DEG, 'mixamorigrighthandmiddle3': -30 * DEG,
+  'mixamorigrighthandring1': -60 * DEG, 'mixamorigrighthandring2': -50 * DEG, 'mixamorigrighthandring3': -30 * DEG,
+  'mixamorigrighthandpinky1': -50 * DEG, 'mixamorigrighthandpinky2': -40 * DEG, 'mixamorigrighthandpinky3': -20 * DEG,
   'mixamoriglefthand': [10 * DEG, 0, 0],
-  'mixamorigleftindex1': -60 * DEG, 'mixamorigleftindex2': -50 * DEG, 'mixamorigleftindex3': -30 * DEG,
-  'mixamorigleftmiddle1': -60 * DEG, 'mixamorigleftmiddle2': -50 * DEG, 'mixamorigleftmiddle3': -30 * DEG,
-  'mixamorigleftring1': -60 * DEG, 'mixamorigleftring2': -50 * DEG, 'mixamorigleftring3': -30 * DEG,
-  'mixamorigleftpinky1': -50 * DEG, 'mixamorigleftpinky2': -40 * DEG, 'mixamorigleftpinky3': -20 * DEG,
+  'mixamoriglefthandindex1': -60 * DEG, 'mixamoriglefthandindex2': -50 * DEG, 'mixamoriglefthandindex3': -30 * DEG,
+  'mixamoriglefthandmiddle1': -60 * DEG, 'mixamoriglefthandmiddle2': -50 * DEG, 'mixamoriglefthandmiddle3': -30 * DEG,
+  'mixamoriglefthandring1': -60 * DEG, 'mixamoriglefthandring2': -50 * DEG, 'mixamoriglefthandring3': -30 * DEG,
+  'mixamoriglefthandpinky1': -50 * DEG, 'mixamoriglefthandpinky2': -40 * DEG, 'mixamoriglefthandpinky3': -20 * DEG,
 });
 
 sendPose("Arms Crossed", {
@@ -374,15 +378,15 @@ sendPose("Arms Crossed", {
   'mixamorigrightforearm': -130 * DEG,
   'mixamorigleftforearm': -130 * DEG,
   'mixamorigrighthand': [5 * DEG, 0, 0],
-  'mixamorigrightindex1': -30 * DEG, 'mixamorigrightindex2': -40 * DEG,
-  'mixamorigrightmiddle1': -30 * DEG, 'mixamorigrightmiddle2': -40 * DEG,
-  'mixamorigrightring1': -30 * DEG, 'mixamorigrightring2': -40 * DEG,
-  'mixamorigrightpinky1': -30 * DEG, 'mixamorigrightpinky2': -40 * DEG,
+  'mixamorigrighthandindex1': -30 * DEG, 'mixamorigrighthandindex2': -40 * DEG,
+  'mixamorigrighthandmiddle1': -30 * DEG, 'mixamorigrighthandmiddle2': -40 * DEG,
+  'mixamorigrighthandring1': -30 * DEG, 'mixamorigrighthandring2': -40 * DEG,
+  'mixamorigrighthandpinky1': -30 * DEG, 'mixamorigrighthandpinky2': -40 * DEG,
   'mixamoriglefthand': [5 * DEG, 0, 0],
-  'mixamorigleftindex1': -30 * DEG, 'mixamorigleftindex2': -40 * DEG,
-  'mixamorigleftmiddle1': -30 * DEG, 'mixamorigleftmiddle2': -40 * DEG,
-  'mixamorigleftring1': -30 * DEG, 'mixamorigleftring2': -40 * DEG,
-  'mixamorigleftpinky1': -30 * DEG, 'mixamorigleftpinky2': -40 * DEG,
+  'mixamoriglefthandindex1': -30 * DEG, 'mixamoriglefthandindex2': -40 * DEG,
+  'mixamoriglefthandmiddle1': -30 * DEG, 'mixamoriglefthandmiddle2': -40 * DEG,
+  'mixamoriglefthandring1': -30 * DEG, 'mixamoriglefthandring2': -40 * DEG,
+  'mixamoriglefthandpinky1': -30 * DEG, 'mixamoriglefthandpinky2': -40 * DEG,
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -401,15 +405,15 @@ sendPose("Superhero Landing", {
   'mixamorigleftupleg': [-10 * DEG, 0, 10 * DEG],
   'mixamorigleftleg': -30 * DEG,
   'mixamorigrighthand': [30 * DEG, 0, 0],
-  'mixamorigrightindex1': -50 * DEG, 'mixamorigrightindex2': -60 * DEG, 'mixamorigrightindex3': -40 * DEG,
-  'mixamorigrightmiddle1': -50 * DEG, 'mixamorigrightmiddle2': -60 * DEG, 'mixamorigrightmiddle3': -40 * DEG,
-  'mixamorigrightring1': -50 * DEG, 'mixamorigrightring2': -60 * DEG, 'mixamorigrightring3': -40 * DEG,
-  'mixamorigrightpinky1': -50 * DEG, 'mixamorigrightpinky2': -60 * DEG, 'mixamorigrightpinky3': -40 * DEG,
+  'mixamorigrighthandindex1': -50 * DEG, 'mixamorigrighthandindex2': -60 * DEG, 'mixamorigrighthandindex3': -40 * DEG,
+  'mixamorigrighthandmiddle1': -50 * DEG, 'mixamorigrighthandmiddle2': -60 * DEG, 'mixamorigrighthandmiddle3': -40 * DEG,
+  'mixamorigrighthandring1': -50 * DEG, 'mixamorigrighthandring2': -60 * DEG, 'mixamorigrighthandring3': -40 * DEG,
+  'mixamorigrighthandpinky1': -50 * DEG, 'mixamorigrighthandpinky2': -60 * DEG, 'mixamorigrighthandpinky3': -40 * DEG,
   'mixamoriglefthand': [30 * DEG, 0, 0],
-  'mixamorigleftindex1': -50 * DEG, 'mixamorigleftindex2': -60 * DEG, 'mixamorigleftindex3': -40 * DEG,
-  'mixamorigleftmiddle1': -50 * DEG, 'mixamorigleftmiddle2': -60 * DEG, 'mixamorigleftmiddle3': -40 * DEG,
-  'mixamorigleftring1': -50 * DEG, 'mixamorigleftring2': -60 * DEG, 'mixamorigleftring3': -40 * DEG,
-  'mixamorigleftpinky1': -50 * DEG, 'mixamorigleftpinky2': -60 * DEG, 'mixamorigleftpinky3': -40 * DEG,
+  'mixamoriglefthandindex1': -50 * DEG, 'mixamoriglefthandindex2': -60 * DEG, 'mixamoriglefthandindex3': -40 * DEG,
+  'mixamoriglefthandmiddle1': -50 * DEG, 'mixamoriglefthandmiddle2': -60 * DEG, 'mixamoriglefthandmiddle3': -40 * DEG,
+  'mixamoriglefthandring1': -50 * DEG, 'mixamoriglefthandring2': -60 * DEG, 'mixamoriglefthandring3': -40 * DEG,
+  'mixamoriglefthandpinky1': -50 * DEG, 'mixamoriglefthandpinky2': -60 * DEG, 'mixamoriglefthandpinky3': -40 * DEG,
 });
 
 sendPose("Sprint Start", {
@@ -425,15 +429,15 @@ sendPose("Sprint Start", {
   'mixamorigleftupleg': [-20 * DEG, 0, 0],
   'mixamorigleftleg': -60 * DEG,
   'mixamorigrighthand': [15 * DEG, 0, 0],
-  'mixamorigrightindex1': -70 * DEG, 'mixamorigrightindex2': -90 * DEG, 'mixamorigrightindex3': -70 * DEG,
-  'mixamorigrightmiddle1': -70 * DEG, 'mixamorigrightmiddle2': -90 * DEG, 'mixamorigrightmiddle3': -70 * DEG,
-  'mixamorigrightring1': -70 * DEG, 'mixamorigrightring2': -90 * DEG, 'mixamorigrightring3': -70 * DEG,
-  'mixamorigrightpinky1': -70 * DEG, 'mixamorigrightpinky2': -90 * DEG, 'mixamorigrightpinky3': -70 * DEG,
+  'mixamorigrighthandindex1': -70 * DEG, 'mixamorigrighthandindex2': -90 * DEG, 'mixamorigrighthandindex3': -70 * DEG,
+  'mixamorigrighthandmiddle1': -70 * DEG, 'mixamorigrighthandmiddle2': -90 * DEG, 'mixamorigrighthandmiddle3': -70 * DEG,
+  'mixamorigrighthandring1': -70 * DEG, 'mixamorigrighthandring2': -90 * DEG, 'mixamorigrighthandring3': -70 * DEG,
+  'mixamorigrighthandpinky1': -70 * DEG, 'mixamorigrighthandpinky2': -90 * DEG, 'mixamorigrighthandpinky3': -70 * DEG,
   'mixamoriglefthand': [15 * DEG, 0, 0],
-  'mixamorigleftindex1': -70 * DEG, 'mixamorigleftindex2': -90 * DEG, 'mixamorigleftindex3': -70 * DEG,
-  'mixamorigleftmiddle1': -70 * DEG, 'mixamorigleftmiddle2': -90 * DEG, 'mixamorigleftmiddle3': -70 * DEG,
-  'mixamorigleftring1': -70 * DEG, 'mixamorigleftring2': -90 * DEG, 'mixamorigleftring3': -70 * DEG,
-  'mixamorigleftpinky1': -70 * DEG, 'mixamorigleftpinky2': -90 * DEG, 'mixamorigleftpinky3': -70 * DEG,
+  'mixamoriglefthandindex1': -70 * DEG, 'mixamoriglefthandindex2': -90 * DEG, 'mixamoriglefthandindex3': -70 * DEG,
+  'mixamoriglefthandmiddle1': -70 * DEG, 'mixamoriglefthandmiddle2': -90 * DEG, 'mixamoriglefthandmiddle3': -70 * DEG,
+  'mixamoriglefthandring1': -70 * DEG, 'mixamoriglefthandring2': -90 * DEG, 'mixamoriglefthandring3': -70 * DEG,
+  'mixamoriglefthandpinky1': -70 * DEG, 'mixamoriglefthandpinky2': -90 * DEG, 'mixamoriglefthandpinky3': -70 * DEG,
 });
 
 sendPose("Stumble", {
@@ -447,15 +451,15 @@ sendPose("Stumble", {
   'mixamorigleftupleg': [20 * DEG, 0, 5 * DEG],
   'mixamorigleftleg': -30 * DEG,
   'mixamorigrighthand': [-20 * DEG, 0, 10 * DEG],
-  'mixamorigrightindex1': -10 * DEG, 'mixamorigrightindex2': -10 * DEG, 'mixamorigrightindex3': -5 * DEG,
-  'mixamorigrightmiddle1': -10 * DEG, 'mixamorigrightmiddle2': -10 * DEG, 'mixamorigrightmiddle3': -5 * DEG,
-  'mixamorigrightring1': -5 * DEG, 'mixamorigrightring2': -5 * DEG, 'mixamorigrightring3': -5 * DEG,
-  'mixamorigrightpinky1': -5 * DEG, 'mixamorigrightpinky2': -5 * DEG, 'mixamorigrightpinky3': -5 * DEG,
+  'mixamorigrighthandindex1': -10 * DEG, 'mixamorigrighthandindex2': -10 * DEG, 'mixamorigrighthandindex3': -5 * DEG,
+  'mixamorigrighthandmiddle1': -10 * DEG, 'mixamorigrighthandmiddle2': -10 * DEG, 'mixamorigrighthandmiddle3': -5 * DEG,
+  'mixamorigrighthandring1': -5 * DEG, 'mixamorigrighthandring2': -5 * DEG, 'mixamorigrighthandring3': -5 * DEG,
+  'mixamorigrighthandpinky1': -5 * DEG, 'mixamorigrighthandpinky2': -5 * DEG, 'mixamorigrighthandpinky3': -5 * DEG,
   'mixamoriglefthand': [-20 * DEG, 0, -10 * DEG],
-  'mixamorigleftindex1': -10 * DEG, 'mixamorigleftindex2': -10 * DEG, 'mixamorigleftindex3': -5 * DEG,
-  'mixamorigleftmiddle1': -10 * DEG, 'mixamorigleftmiddle2': -10 * DEG, 'mixamorigleftmiddle3': -5 * DEG,
-  'mixamorigleftring1': -5 * DEG, 'mixamorigleftring2': -5 * DEG, 'mixamorigleftring3': -5 * DEG,
-  'mixamorigleftpinky1': -5 * DEG, 'mixamorigleftpinky2': -5 * DEG, 'mixamorigleftpinky3': -5 * DEG,
+  'mixamoriglefthandindex1': -10 * DEG, 'mixamoriglefthandindex2': -10 * DEG, 'mixamoriglefthandindex3': -5 * DEG,
+  'mixamoriglefthandmiddle1': -10 * DEG, 'mixamoriglefthandmiddle2': -10 * DEG, 'mixamoriglefthandmiddle3': -5 * DEG,
+  'mixamoriglefthandring1': -5 * DEG, 'mixamoriglefthandring2': -5 * DEG, 'mixamoriglefthandring3': -5 * DEG,
+  'mixamoriglefthandpinky1': -5 * DEG, 'mixamoriglefthandpinky2': -5 * DEG, 'mixamoriglefthandpinky3': -5 * DEG,
 });
 
 // Yoga: Tree Pose
@@ -473,9 +477,9 @@ sendPose("Yoga: Tree Pose", {
   'mixamorigrightforearm': -30 * DEG,
   'mixamorigleftforearm': 30 * DEG,
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': -30 * DEG, 'mixamorigrightindex2': -20 * DEG, 'mixamorigrightindex3': -10 * DEG,
+  'mixamorigrighthandindex1': -30 * DEG, 'mixamorigrighthandindex2': -20 * DEG, 'mixamorigrighthandindex3': -10 * DEG,
   'mixamoriglefthand': [0, 0, 0],
-  'mixamorigleftindex1': -30 * DEG, 'mixamorigleftindex2': -20 * DEG, 'mixamorigleftindex3': -10 * DEG,
+  'mixamoriglefthandindex1': -30 * DEG, 'mixamoriglefthandindex2': -20 * DEG, 'mixamoriglefthandindex3': -10 * DEG,
 });
 
 // Boxing Punch (NEW)
@@ -489,15 +493,15 @@ sendPose("Boxing Punch: Right Cross", {
   'mixamorigrightupleg': [15 * DEG, 0, -5 * DEG],
   'mixamorigleftupleg': [-5 * DEG, 0, 5 * DEG],
   'mixamorigrighthand': [15 * DEG, 0, 0],
-  'mixamorigrightindex1': -70 * DEG, 'mixamorigrightindex2': -90 * DEG, 'mixamorigrightindex3': -70 * DEG,
-  'mixamorigrightmiddle1': -70 * DEG, 'mixamorigrightmiddle2': -90 * DEG, 'mixamorigrightmiddle3': -70 * DEG,
-  'mixamorigrightring1': -70 * DEG, 'mixamorigrightring2': -90 * DEG, 'mixamorigrightring3': -70 * DEG,
-  'mixamorigrightpinky1': -70 * DEG, 'mixamorigrightpinky2': -90 * DEG, 'mixamorigrightpinky3': -70 * DEG,
+  'mixamorigrighthandindex1': -70 * DEG, 'mixamorigrighthandindex2': -90 * DEG, 'mixamorigrighthandindex3': -70 * DEG,
+  'mixamorigrighthandmiddle1': -70 * DEG, 'mixamorigrighthandmiddle2': -90 * DEG, 'mixamorigrighthandmiddle3': -70 * DEG,
+  'mixamorigrighthandring1': -70 * DEG, 'mixamorigrighthandring2': -90 * DEG, 'mixamorigrighthandring3': -70 * DEG,
+  'mixamorigrighthandpinky1': -70 * DEG, 'mixamorigrighthandpinky2': -90 * DEG, 'mixamorigrighthandpinky3': -70 * DEG,
   'mixamoriglefthand': [15 * DEG, 0, 0],
-  'mixamorigleftindex1': -70 * DEG, 'mixamorigleftindex2': -90 * DEG, 'mixamorigleftindex3': -70 * DEG,
-  'mixamorigleftmiddle1': -70 * DEG, 'mixamorigleftmiddle2': -90 * DEG, 'mixamorigleftmiddle3': -70 * DEG,
-  'mixamorigleftring1': -70 * DEG, 'mixamorigleftring2': -90 * DEG, 'mixamorigleftring3': -70 * DEG,
-  'mixamorigleftpinky1': -70 * DEG, 'mixamorigleftpinky2': -90 * DEG, 'mixamorigleftpinky3': -70 * DEG,
+  'mixamoriglefthandindex1': -70 * DEG, 'mixamoriglefthandindex2': -90 * DEG, 'mixamoriglefthandindex3': -70 * DEG,
+  'mixamoriglefthandmiddle1': -70 * DEG, 'mixamoriglefthandmiddle2': -90 * DEG, 'mixamoriglefthandmiddle3': -70 * DEG,
+  'mixamoriglefthandring1': -70 * DEG, 'mixamoriglefthandring2': -90 * DEG, 'mixamoriglefthandring3': -70 * DEG,
+  'mixamoriglefthandpinky1': -70 * DEG, 'mixamoriglefthandpinky2': -90 * DEG, 'mixamoriglefthandpinky3': -70 * DEG,
 });
 
 // Free-Fall (NEW) — tests airborne detection
@@ -514,11 +518,11 @@ sendPose("Free Fall", {
   'mixamorigleftupleg': [20 * DEG, 0, 10 * DEG],
   'mixamorigleftleg': -20 * DEG,
   'mixamorigrighthand': [-15 * DEG, 0, 15 * DEG],
-  'mixamorigrightindex1': -20 * DEG, 'mixamorigrightindex2': -30 * DEG, 'mixamorigrightindex3': -20 * DEG,
-  'mixamorigrightmiddle1': -20 * DEG, 'mixamorigrightmiddle2': -30 * DEG, 'mixamorigrightmiddle3': -20 * DEG,
+  'mixamorigrighthandindex1': -20 * DEG, 'mixamorigrighthandindex2': -30 * DEG, 'mixamorigrighthandindex3': -20 * DEG,
+  'mixamorigrighthandmiddle1': -20 * DEG, 'mixamorigrighthandmiddle2': -30 * DEG, 'mixamorigrighthandmiddle3': -20 * DEG,
   'mixamoriglefthand': [-15 * DEG, 0, -15 * DEG],
-  'mixamorigleftindex1': -20 * DEG, 'mixamorigleftindex2': -30 * DEG, 'mixamorigleftindex3': -20 * DEG,
-  'mixamorigleftmiddle1': -20 * DEG, 'mixamorigleftmiddle2': -30 * DEG, 'mixamorigleftmiddle3': -20 * DEG,
+  'mixamoriglefthandindex1': -20 * DEG, 'mixamoriglefthandindex2': -30 * DEG, 'mixamoriglefthandindex3': -20 * DEG,
+  'mixamoriglefthandmiddle1': -20 * DEG, 'mixamoriglefthandmiddle2': -30 * DEG, 'mixamoriglefthandmiddle3': -20 * DEG,
 });
 
 // Tippy-Toes (NEW) — ankle plantarflexion + knees locked + arms up for balance
@@ -534,9 +538,9 @@ sendPose("Tippy Toes", {
   'mixamorigspine': 5 * DEG,
   'mixamorighead': [5 * DEG, 0, 0],
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
+  'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
   'mixamoriglefthand': [0, 0, 0],
-  'mixamorigleftindex1': 0, 'mixamorigleftindex2': 0, 'mixamorigleftindex3': 0,
+  'mixamoriglefthandindex1': 0, 'mixamoriglefthandindex2': 0, 'mixamoriglefthandindex3': 0,
 });
 
 // Sneezing (NEW) — fast forward pitch of head + spine curl
@@ -549,15 +553,15 @@ sendPose("Sneeze", {
   'mixamorigleftarm': [40 * DEG, 0, 40 * DEG],
   'mixamorigleftforearm': -90 * DEG,
   'mixamorigrighthand': [0, 0, 0],
-  'mixamorigrightindex1': -30 * DEG, 'mixamorigrightindex2': -40 * DEG, 'mixamorigrightindex3': -30 * DEG,
-  'mixamorigrightmiddle1': -30 * DEG, 'mixamorigrightmiddle2': -40 * DEG, 'mixamorigrightmiddle3': -30 * DEG,
-  'mixamorigrightring1': -30 * DEG, 'mixamorigrightring2': -40 * DEG, 'mixamorigrightring3': -30 * DEG,
-  'mixamorigrightpinky1': -30 * DEG, 'mixamorigrightpinky2': -40 * DEG, 'mixamorigrightpinky3': -30 * DEG,
+  'mixamorigrighthandindex1': -30 * DEG, 'mixamorigrighthandindex2': -40 * DEG, 'mixamorigrighthandindex3': -30 * DEG,
+  'mixamorigrighthandmiddle1': -30 * DEG, 'mixamorigrighthandmiddle2': -40 * DEG, 'mixamorigrighthandmiddle3': -30 * DEG,
+  'mixamorigrighthandring1': -30 * DEG, 'mixamorigrighthandring2': -40 * DEG, 'mixamorigrighthandring3': -30 * DEG,
+  'mixamorigrighthandpinky1': -30 * DEG, 'mixamorigrighthandpinky2': -40 * DEG, 'mixamorigrighthandpinky3': -30 * DEG,
   'mixamoriglefthand': [0, 0, 0],
-  'mixamorigleftindex1': -30 * DEG, 'mixamorigleftindex2': -40 * DEG, 'mixamorigleftindex3': -30 * DEG,
-  'mixamorigleftmiddle1': -30 * DEG, 'mixamorigleftmiddle2': -40 * DEG, 'mixamorigleftmiddle3': -30 * DEG,
-  'mixamorigleftring1': -30 * DEG, 'mixamorigleftring2': -40 * DEG, 'mixamorigleftring3': -30 * DEG,
-  'mixamorigleftpinky1': -30 * DEG, 'mixamorigleftpinky2': -40 * DEG, 'mixamorigleftpinky3': -30 * DEG,
+  'mixamoriglefthandindex1': -30 * DEG, 'mixamoriglefthandindex2': -40 * DEG, 'mixamoriglefthandindex3': -30 * DEG,
+  'mixamoriglefthandmiddle1': -30 * DEG, 'mixamoriglefthandmiddle2': -40 * DEG, 'mixamoriglefthandmiddle3': -30 * DEG,
+  'mixamoriglefthandring1': -30 * DEG, 'mixamoriglefthandring2': -40 * DEG, 'mixamoriglefthandring3': -30 * DEG,
+  'mixamoriglefthandpinky1': -30 * DEG, 'mixamoriglefthandpinky2': -40 * DEG, 'mixamoriglefthandpinky3': -30 * DEG,
   'mixamorigrightupleg': [10 * DEG, 0, 0],
   'mixamorigleftupleg': [10 * DEG, 0, 0],
   'mixamorigrightleg': -15 * DEG,
@@ -899,45 +903,45 @@ sendSequence("Piano: C-E-G-C Scale Run (Right Hand)", [
     'mixamorigrightarm': [10 * DEG, 0, -60 * DEG],
     'mixamorigrightforearm': -80 * DEG,
     'mixamorigrighthand': [10 * DEG, 0, 0],
-    'mixamorigrightthumb1': -10 * DEG, 'mixamorigrightthumb2': -10 * DEG, 'mixamorigrightthumb3': -5 * DEG,
-    'mixamorigrightindex1': -10 * DEG, 'mixamorigrightindex2': -10 * DEG, 'mixamorigrightindex3': -5 * DEG,
-    'mixamorigrightmiddle1': -10 * DEG, 'mixamorigrightmiddle2': -10 * DEG, 'mixamorigrightmiddle3': -5 * DEG,
-    'mixamorigrightring1': -10 * DEG, 'mixamorigrightring2': -10 * DEG, 'mixamorigrightring3': -5 * DEG,
-    'mixamorigrightpinky1': -10 * DEG, 'mixamorigrightpinky2': -10 * DEG, 'mixamorigrightpinky3': -5 * DEG,
+    'mixamorigrighthandthumb1': -10 * DEG, 'mixamorigrighthandthumb2': -10 * DEG, 'mixamorigrighthandthumb3': -5 * DEG,
+    'mixamorigrighthandindex1': -10 * DEG, 'mixamorigrighthandindex2': -10 * DEG, 'mixamorigrighthandindex3': -5 * DEG,
+    'mixamorigrighthandmiddle1': -10 * DEG, 'mixamorigrighthandmiddle2': -10 * DEG, 'mixamorigrighthandmiddle3': -5 * DEG,
+    'mixamorigrighthandring1': -10 * DEG, 'mixamorigrighthandring2': -10 * DEG, 'mixamorigrighthandring3': -5 * DEG,
+    'mixamorigrighthandpinky1': -10 * DEG, 'mixamorigrighthandpinky2': -10 * DEG, 'mixamorigrighthandpinky3': -5 * DEG,
   }},
   // Frame 1 (100ms): Thumb presses C
   { timeOffsetMs: 100, overrides: {
     'mixamorigrighthand': [15 * DEG, 0, 0],
-    'mixamorigrightthumb1': -50 * DEG, 'mixamorigrightthumb2': -60 * DEG, 'mixamorigrightthumb3': -40 * DEG,
+    'mixamorigrighthandthumb1': -50 * DEG, 'mixamorigrighthandthumb2': -60 * DEG, 'mixamorigrighthandthumb3': -40 * DEG,
   }},
   // Frame 2 (200ms): Index presses E, thumb releases
   { timeOffsetMs: 200, overrides: {
     'mixamorigrighthand': [15 * DEG, 0, 0],
-    'mixamorigrightthumb1': -10 * DEG, 'mixamorigrightthumb2': -10 * DEG, 'mixamorigrightthumb3': -5 * DEG,
-    'mixamorigrightindex1': -50 * DEG, 'mixamorigrightindex2': -60 * DEG, 'mixamorigrightindex3': -40 * DEG,
+    'mixamorigrighthandthumb1': -10 * DEG, 'mixamorigrighthandthumb2': -10 * DEG, 'mixamorigrighthandthumb3': -5 * DEG,
+    'mixamorigrighthandindex1': -50 * DEG, 'mixamorigrighthandindex2': -60 * DEG, 'mixamorigrighthandindex3': -40 * DEG,
   }},
   // Frame 3 (300ms): Middle presses G, index releases
   { timeOffsetMs: 300, overrides: {
     'mixamorigrighthand': [15 * DEG, 0, 0],
-    'mixamorigrightindex1': -10 * DEG, 'mixamorigrightindex2': -10 * DEG, 'mixamorigrightindex3': -5 * DEG,
-    'mixamorigrightmiddle1': -50 * DEG, 'mixamorigrightmiddle2': -60 * DEG, 'mixamorigrightmiddle3': -40 * DEG,
+    'mixamorigrighthandindex1': -10 * DEG, 'mixamorigrighthandindex2': -10 * DEG, 'mixamorigrighthandindex3': -5 * DEG,
+    'mixamorigrighthandmiddle1': -50 * DEG, 'mixamorigrighthandmiddle2': -60 * DEG, 'mixamorigrighthandmiddle3': -40 * DEG,
   }},
   // Frame 4 (400ms): Ring presses high C, middle releases
   { timeOffsetMs: 400, overrides: {
     'mixamorigrighthand': [15 * DEG, 0, 0],
-    'mixamorigrightmiddle1': -10 * DEG, 'mixamorigrightmiddle2': -10 * DEG, 'mixamorigrightmiddle3': -5 * DEG,
-    'mixamorigrightring1': -50 * DEG, 'mixamorigrightring2': -60 * DEG, 'mixamorigrightring3': -40 * DEG,
+    'mixamorigrighthandmiddle1': -10 * DEG, 'mixamorigrighthandmiddle2': -10 * DEG, 'mixamorigrighthandmiddle3': -5 * DEG,
+    'mixamorigrighthandring1': -50 * DEG, 'mixamorigrighthandring2': -60 * DEG, 'mixamorigrighthandring3': -40 * DEG,
   }},
   // Frame 5 (500ms): Pinky presses highest C, ring releases
   { timeOffsetMs: 500, overrides: {
     'mixamorigrighthand': [15 * DEG, 0, 5 * DEG],
-    'mixamorigrightring1': -10 * DEG, 'mixamorigrightring2': -10 * DEG, 'mixamorigrightring3': -5 * DEG,
-    'mixamorigrightpinky1': -50 * DEG, 'mixamorigrightpinky2': -60 * DEG, 'mixamorigrightpinky3': -40 * DEG,
+    'mixamorigrighthandring1': -10 * DEG, 'mixamorigrighthandring2': -10 * DEG, 'mixamorigrighthandring3': -5 * DEG,
+    'mixamorigrighthandpinky1': -50 * DEG, 'mixamorigrighthandpinky2': -60 * DEG, 'mixamorigrighthandpinky3': -40 * DEG,
   }},
   // Frame 6 (600ms): Release
   { timeOffsetMs: 600, overrides: {
     'mixamorigrighthand': [10 * DEG, 0, 0],
-    'mixamorigrightpinky1': -10 * DEG, 'mixamorigrightpinky2': -10 * DEG, 'mixamorigrightpinky3': -5 * DEG,
+    'mixamorigrighthandpinky1': -10 * DEG, 'mixamorigrighthandpinky2': -10 * DEG, 'mixamorigrighthandpinky3': -5 * DEG,
   }},
 ]);
 
@@ -951,39 +955,39 @@ sendSequence("Finger Wiggle: Right Hand (Sequential)", [
     'mixamorigrightarm': [75 * DEG, 0, 0],
     'mixamorigrightforearm': -10 * DEG,
     'mixamorigrighthand': [10 * DEG, 0, 0],
-    'mixamorigrightthumb1': 0, 'mixamorigrightthumb2': 0, 'mixamorigrightthumb3': 0,
-    'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-    'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-    'mixamorigrightring1': 0, 'mixamorigrightring2': 0, 'mixamorigrightring3': 0,
-    'mixamorigrightpinky1': 0, 'mixamorigrightpinky2': 0, 'mixamorigrightpinky3': 0,
+    'mixamorigrighthandthumb1': 0, 'mixamorigrighthandthumb2': 0, 'mixamorigrighthandthumb3': 0,
+    'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+    'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+    'mixamorigrighthandring1': 0, 'mixamorigrighthandring2': 0, 'mixamorigrighthandring3': 0,
+    'mixamorigrighthandpinky1': 0, 'mixamorigrighthandpinky2': 0, 'mixamorigrighthandpinky3': 0,
   }},
   // Frame 1 (200ms): Thumb flexes
   { timeOffsetMs: 200, overrides: {
-    'mixamorigrightthumb1': -60 * DEG, 'mixamorigrightthumb2': -70 * DEG, 'mixamorigrightthumb3': -50 * DEG,
+    'mixamorigrighthandthumb1': -60 * DEG, 'mixamorigrighthandthumb2': -70 * DEG, 'mixamorigrighthandthumb3': -50 * DEG,
   }},
   // Frame 2 (350ms): Thumb extends, index flexes
   { timeOffsetMs: 350, overrides: {
-    'mixamorigrightthumb1': 0, 'mixamorigrightthumb2': 0, 'mixamorigrightthumb3': 0,
-    'mixamorigrightindex1': -70 * DEG, 'mixamorigrightindex2': -80 * DEG, 'mixamorigrightindex3': -60 * DEG,
+    'mixamorigrighthandthumb1': 0, 'mixamorigrighthandthumb2': 0, 'mixamorigrighthandthumb3': 0,
+    'mixamorigrighthandindex1': -70 * DEG, 'mixamorigrighthandindex2': -80 * DEG, 'mixamorigrighthandindex3': -60 * DEG,
   }},
   // Frame 3 (500ms): Index extends, middle flexes
   { timeOffsetMs: 500, overrides: {
-    'mixamorigrightindex1': 0, 'mixamorigrightindex2': 0, 'mixamorigrightindex3': 0,
-    'mixamorigrightmiddle1': -70 * DEG, 'mixamorigrightmiddle2': -80 * DEG, 'mixamorigrightmiddle3': -60 * DEG,
+    'mixamorigrighthandindex1': 0, 'mixamorigrighthandindex2': 0, 'mixamorigrighthandindex3': 0,
+    'mixamorigrighthandmiddle1': -70 * DEG, 'mixamorigrighthandmiddle2': -80 * DEG, 'mixamorigrighthandmiddle3': -60 * DEG,
   }},
   // Frame 4 (650ms): Middle extends, ring flexes
   { timeOffsetMs: 650, overrides: {
-    'mixamorigrightmiddle1': 0, 'mixamorigrightmiddle2': 0, 'mixamorigrightmiddle3': 0,
-    'mixamorigrightring1': -70 * DEG, 'mixamorigrightring2': -80 * DEG, 'mixamorigrightring3': -60 * DEG,
+    'mixamorigrighthandmiddle1': 0, 'mixamorigrighthandmiddle2': 0, 'mixamorigrighthandmiddle3': 0,
+    'mixamorigrighthandring1': -70 * DEG, 'mixamorigrighthandring2': -80 * DEG, 'mixamorigrighthandring3': -60 * DEG,
   }},
   // Frame 5 (800ms): Ring extends, pinky flexes
   { timeOffsetMs: 800, overrides: {
-    'mixamorigrightring1': 0, 'mixamorigrightring2': 0, 'mixamorigrightring3': 0,
-    'mixamorigrightpinky1': -70 * DEG, 'mixamorigrightpinky2': -80 * DEG, 'mixamorigrightpinky3': -60 * DEG,
+    'mixamorigrighthandring1': 0, 'mixamorigrighthandring2': 0, 'mixamorigrighthandring3': 0,
+    'mixamorigrighthandpinky1': -70 * DEG, 'mixamorigrighthandpinky2': -80 * DEG, 'mixamorigrighthandpinky3': -60 * DEG,
   }},
   // Frame 6 (950ms): All relax
   { timeOffsetMs: 950, overrides: {
-    'mixamorigrightpinky1': 0, 'mixamorigrightpinky2': 0, 'mixamorigrightpinky3': 0,
+    'mixamorigrighthandpinky1': 0, 'mixamorigrighthandpinky2': 0, 'mixamorigrighthandpinky3': 0,
   }},
 ]);
 

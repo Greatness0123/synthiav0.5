@@ -25,16 +25,18 @@ export const SYNTHIA_RIG_CONSTRAINTS: Record<string, JointLimit> = (() => {
   map['mixamorigrighthand'] = { dof: 2, x: [-1.396, 1.396], y: [0.0, 0.0], z: [-0.349, 0.349], allowance: { dartThrowingOblique: true } };
 
   // Fingers & Thumbs base pattern
+  // NOTE: Mixamo models name finger bones with a "Hand" segment in the path,
+  // e.g. mixamorigRightHandIndex1, mixamorigRightHandThumb1, etc.
   const fingers = ['index', 'middle', 'ring', 'pinky'];
   const sides = ['left', 'right'];
   for (const side of sides) {
     for (const finger of fingers) {
       for (let seg = 1; seg <= 3; seg++) {
-        const name = `mixamorig${side}${finger}${seg}`;
+      const name = `mixamorig${side}hand${finger}${seg}`;
         const isTerminalSynergy = seg === 2 || seg === 3;
         map[name] = {
           dof: 1,
-          x: [-1.745, 0.0],
+          x: [0.0, 1.745],
           y: [0.0, 0.0],
           z: [0.0, 0.0],
           allowance: isTerminalSynergy ? { tendonSynergyLink: true } : undefined,
@@ -44,11 +46,11 @@ export const SYNTHIA_RIG_CONSTRAINTS: Record<string, JointLimit> = (() => {
 
     // Thumb segments
     for (let seg = 1; seg <= 3; seg++) {
-      const name = `mixamorig${side}thumb${seg}`;
+      const name = `mixamorig${side}handthumb${seg}`;
       const isTerminalSynergy = seg === 2 || seg === 3;
       map[name] = {
         dof: 1,
-        x: [-1.745, 0.0],
+        x: [0.0, 1.745],
         y: [0.0, 0.0],
         z: [0.0, 0.0],
         allowance: isTerminalSynergy ? { tendonSynergyLink: true } : undefined,
